@@ -1,0 +1,118 @@
+/** SALT LINE lobby-only coordinator. No movement, damage, world state, game ticks or gameplay relaying. */
+import {createServer} from 'node:http';
+import {randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
+
+const ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const GRACE=45_000, HOST_TTL=20_000, MAX_ROOMS=128;
+const rooms=new Map(), ipActions=new Map();
+const capacityValid=n=>Number.isInteger(n)&&n>=2&&n<=8;
+const validMap=m=>m==='junction'||m==='tidal';
+const code=()=>Array.from({length:5},()=>ABC[randomInt(ABC.length)]).join('');
+const token=()=>randomBytes(24).toString('base64url');
+const cleanName=n=>typeof n==='string'?[...n.trim()].slice(0,18).join('')||'游骑兵':'游骑兵';
+const safeEqual=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
+const json=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(obj));};
+const routeError=(res,status,message)=>json(res,status,{ok:false,error:message});
+function cleanup()
+{
+  const now=Date.now();
+  for(const [id,r] of rooms)
+  {
+    if(now-r.hostSeen>HOST_TTL){rooms.delete(id);continue;}
+    for(const [memberId,m] of r.members)
+      if(memberId!==r.hostId&&now-m.seen>GRACE)r.members.delete(memberId);
+  }
+  for(const [ip,b] of ipActions)if(now-b.seen>120_000)ipActions.delete(ip);
+}
+function allow(ip)
+{
+  const now=Date.now(),b=ipActions.get(ip)||{tokens:25,seen:now};
+  b.tokens=Math.min(25,b.tokens+(now-b.seen)*.004);b.seen=now;
+  ipActions.set(ip,b);
+  if(b.tokens<1)return false;b.tokens--;return true;
+}
+function payload(req)
+{
+  return new Promise((resolve,reject)=>{
+    let buf='',size=0;
+    req.on('data',chunk=>{size+=chunk.length;if(size>4096){reject(new Error('payload too large'));req.destroy();return;}buf+=chunk;});
+    req.on('end',()=>{try{resolve(JSON.parse(buf||'{}'));}catch{reject(new Error('invalid JSON'));}});
+    req.on('error',reject);
+  });
+}
+function memberFor(room,b)
+{
+  for(const m of room.members.values())if(safeEqual(m.token,b.token))return m;
+  return null;
+}
+export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0.0.0'}={})
+{
+  const server=createServer(async(req,res)=>{
+    const ip=String(req.socket.remoteAddress||'').replace(/^::ffff:/,'');
+    if(!allow(ip))return routeError(res,429,'rate limited');
+    let url;
+    try{url=new URL(req.url,'http://localhost');}catch{return routeError(res,400,'bad URL');}
+    const path=url.pathname;
+    if(req.method==='GET'&&path==='/healthz')return json(res,200,{ok:true,service:'lobby-only',rooms:rooms.size});
+    if(req.method==='GET'&&path==='/v1/rooms')
+      return json(res,200,{ok:true,rooms:[...rooms.values()].filter(r=>r.listed&&r.phase==='lobby'&&r.members.size<r.capacity)
+        .map(r=>({code:r.code,map:r.map,players:r.members.size,capacity:r.capacity,phase:r.phase}))});
+    if(req.method!=='POST')return routeError(res,404,'not found');
+    let b;
+    try{b=await payload(req);}catch{return routeError(res,400,'invalid payload');}
+    if(path==='/v1/rooms')
+    {
+      if(!capacityValid(b.capacity)||!validMap(b.map))return routeError(res,400,'capacity 2-8 and map required');
+      if(!Number.isInteger(b.port)||b.port<1||b.port>65535)return routeError(res,400,'invalid UDP port');
+      if(rooms.size>=MAX_ROOMS)return routeError(res,503,'rooms full');
+      let id=code();while(rooms.has(id))id=code();
+      const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now()};
+      const r={code:id,capacity:b.capacity,map:b.map,hostId:hostMember.id,hostSeen:Date.now(),
+        endpointIp:ip,port:b.port,listed:b.listed!==false,phase:'lobby',members:new Map([[hostMember.id,hostMember]])};
+      rooms.set(id,r);
+      return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port});
+    }
+    const found=path.match(/^\/v1\/rooms\/([A-Z2-9]{5})\/(join|resume|heartbeat|leave|start)$/);
+    if(!found)return routeError(res,404,'not found');
+    const r=rooms.get(found[1]),act=found[2];
+    if(!r)return routeError(res,404,'room missing');
+    if(act==='join')
+    {
+      if(r.phase!=='lobby')return routeError(res,409,'round already started; resume only');
+      if(r.members.size>=r.capacity)return routeError(res,409,'room full');
+      const m={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now()};
+      r.members.set(m.id,m);
+      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,capacity:r.capacity,players:r.members.size});
+    }
+    const m=memberFor(r,b);
+    if(!m)return routeError(res,403,'invalid member token');
+    if(act==='resume')
+    {
+      if(Date.now()-m.seen>GRACE&&m.id!==r.hostId)return routeError(res,403,'resume window expired');
+      m.seen=Date.now();
+      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,phase:r.phase});
+    }
+    if(act==='heartbeat')
+    {
+      m.seen=Date.now();if(m.id===r.hostId)r.hostSeen=m.seen;
+      return json(res,200,{ok:true,players:r.members.size,phase:r.phase});
+    }
+    if(act==='leave')
+    {
+      if(m.id===r.hostId)rooms.delete(r.code);else r.members.delete(m.id);
+      return json(res,200,{ok:true});
+    }
+    if(act==='start')
+    {
+      if(m.id!==r.hostId)return routeError(res,403,'host only');
+      if(r.members.size<2)return routeError(res,409,'requires two players');
+      r.phase='live';return json(res,200,{ok:true,phase:r.phase});
+    }
+  });
+  server.listen(port,host);
+  const sweep=setInterval(cleanup,5000);sweep.unref();
+  server.on('close',()=>clearInterval(sweep));
+  return server;
+}
+if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href)
+  createCoordinator();
