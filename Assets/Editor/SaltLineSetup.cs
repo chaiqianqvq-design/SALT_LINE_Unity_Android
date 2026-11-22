@@ -1,0 +1,231 @@
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
+using SaltLine;
+
+public static class SaltLineSetup
+{
+    const string ScenePath="Assets/Scenes/SaltLine.unity";
+    const string PlayerPrefabPath="Assets/Resources/Prefabs/NetworkPlayer.prefab";
+    const string UrpPath="Assets/Settings/SaltLineURP.asset";
+    const string VolumePath="Assets/Settings/SaltLineHighFidelityVolume.asset";
+    [MenuItem("SALT LINE/1. Generate URP and scene")]
+    public static void Generate()
+    {
+        Directory.CreateDirectory("Assets/Scenes");
+        Directory.CreateDirectory("Assets/Settings");
+        Directory.CreateDirectory("Assets/Resources/Prefabs");
+        AssetDatabase.Refresh();
+        SetupPipeline();
+        SetupTextureImporters();
+        GameObject player=AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPrefabPath);
+        if(player==null)
+        {
+            var go=new GameObject("NetworkFpsActor");
+            go.AddComponent<NetworkObject>();
+            go.AddComponent<NetworkFpsActor>();
+            player=PrefabUtility.SaveAsPrefabAsset(go,PlayerPrefabPath);
+            UnityEngine.Object.DestroyImmediate(go);
+        }
+        var scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
+        var camera=new GameObject("MenuCamera");
+        camera.tag="MainCamera";
+        Camera c=camera.AddComponent<Camera>();
+        c.clearFlags=CameraClearFlags.Skybox;
+        c.transform.position=new Vector3(-13f,14f,-20f);
+        c.transform.LookAt(Vector3.zero);
+        ConfigureCamera(c);
+        CreateGlobalVolume();
+        var sun=new GameObject("Sun");
+        Light light=sun.AddComponent<Light>();
+        light.type=LightType.Directional;
+        light.intensity=1.7f;
+        light.color=new Color(1f,.91f,.78f);
+        light.shadows=LightShadows.Soft;
+        light.shadowStrength=.92f;
+        light.shadowBias=.045f;
+        light.shadowNormalBias=.3f;
+        sun.transform.rotation=Quaternion.Euler(52f,-34f,0);
+        var world=new GameObject("Environment");world.AddComponent<WorldFactory>();
+        var playerInput=new GameObject("MobileInput");playerInput.AddComponent<MobileInput>();
+        var session=new GameObject("NetworkRound");session.AddComponent<NetworkObject>();session.AddComponent<NetworkRound>();
+        var managerGo=new GameObject("NetworkManager");
+        var transport=managerGo.AddComponent<UnityTransport>();
+        var manager=managerGo.AddComponent<NetworkManager>();
+        manager.NetworkConfig.NetworkTransport=transport;
+        manager.NetworkConfig.PlayerPrefab=player;
+        manager.NetworkConfig.TickRate=Rulebook.TickRate;
+        manager.NetworkConfig.EnableSceneManagement=true;
+        var app=new GameObject("GameLauncher");app.AddComponent<GameLauncher>();
+        EditorSceneManager.MarkSceneDirty(scene);
+        if(!EditorSceneManager.SaveScene(scene,ScenePath))throw new Exception("Scene save failed");
+        EditorBuildSettings.scenes=new[]{new EditorBuildSettingsScene(ScenePath,true)};
+        PlayerSettings.companyName="SaltLine";
+        PlayerSettings.productName="SALT LINE";
+        PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,"com.saltline.fps");
+        PlayerSettings.defaultInterfaceOrientation=UIOrientation.LandscapeLeft;
+        PlayerSettings.colorSpace=ColorSpace.Linear;
+        QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
+        QualitySettings.lodBias=2f;
+        QualitySettings.globalTextureMipmapLimit=0; // Native resolution, no quality downgrade.
+        PlayerSettings.MTRendering=true;
+        PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel26;
+        PlayerSettings.Android.targetArchitectures=AndroidArchitecture.ARM64;
+        PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android,ScriptingImplementation.IL2CPP);
+        PlayerSettings.Android.forceInternetPermission=true;
+        PlayerSettings.insecureHttpOption=InsecureHttpOption.AlwaysAllowed; // dev HTTP only; production should use HTTPS
+        EditorUserBuildSettings.buildAppBundle=false;
+        AssetDatabase.SaveAssets();
+        Debug.Log("SALT LINE project scene/URP configured. Open Assets/Scenes/SaltLine.unity.");
+    }
+    static void SetupPipeline()
+    {
+        var renderer=AssetDatabase.LoadAssetAtPath<UniversalRendererData>("Assets/Settings/SaltLineRenderer.asset");
+        if(renderer==null)
+        {
+            renderer=ScriptableObject.CreateInstance<UniversalRendererData>();
+            AssetDatabase.CreateAsset(renderer,"Assets/Settings/SaltLineRenderer.asset");
+        }
+        var urp=AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpPath);
+        if(urp==null)
+        {
+            urp=UniversalRenderPipelineAsset.Create(renderer);
+            AssetDatabase.CreateAsset(urp,UrpPath);
+        }
+        var serialized=new SerializedObject(urp);
+        var list=serialized.FindProperty("m_RendererDataList");
+        if(list==null)throw new Exception("Unity URP serialized layout changed: m_RendererDataList missing");
+        list.arraySize=1;
+        list.GetArrayElementAtIndex(0).objectReferenceValue=renderer;
+        serialized.FindProperty("m_DefaultRendererIndex").intValue=0;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+        // High-fidelity-first URP configuration. No dynamic resolution / deliberate texture reduction.
+        urp.renderScale=1.0f;
+        urp.msaaSampleCount=4;
+        urp.mainLightShadowmapResolution=4096;
+        urp.shadowCascadeCount=4;
+        urp.shadowDistance=110f;
+        urp.maxAdditionalLightsCount=8;
+        urp.supportsHDR=true;
+        urp.supportsCameraDepthTexture=true;
+        // Opaque texture + MSAA can disable anti-aliasing on some mobile GPUs; not required here.
+        urp.supportsCameraOpaqueTexture=false;
+        urp.useSRPBatcher=true;
+        EditorUtility.SetDirty(urp);
+        SetupSsaoFeature(renderer);
+        GraphicsSettings.defaultRenderPipeline=urp;
+        QualitySettings.renderPipeline=urp;
+    }
+    static void SetupTextureImporters()
+    {
+        // AssetPostprocessor is also active on first import. Force reimport after changing v0.1 settings.
+        foreach(string guid in AssetDatabase.FindAssets("t:Texture2D",new[]{"Assets/Resources/Textures"}))
+        {
+            string path=AssetDatabase.GUIDToAssetPath(guid);
+            var ti=AssetImporter.GetAtPath(path) as TextureImporter;
+            if(ti==null)continue;
+            bool normal=path.EndsWith("-normal.png",StringComparison.OrdinalIgnoreCase);
+            ti.textureType=normal?TextureImporterType.NormalMap:TextureImporterType.Default;
+            ti.sRGBTexture=path.EndsWith("-base.png",StringComparison.OrdinalIgnoreCase);
+            ti.maxTextureSize=4096;
+            ti.mipmapEnabled=true;
+            ti.anisoLevel=16;
+            ti.filterMode=FilterMode.Trilinear;
+            ti.textureCompression=TextureImporterCompression.Uncompressed;
+            var android=ti.GetPlatformTextureSettings("Android");
+            android.name="Android";android.overridden=true;
+            android.maxTextureSize=4096;android.format=TextureImporterFormat.ASTC_4x4;
+            ti.SetPlatformTextureSettings(android);
+            ti.SaveAndReimport();
+        }
+    }
+    static void ConfigureCamera(Camera c)
+    {
+        c.allowHDR=true;
+        c.allowMSAA=true;
+        var d=c.GetComponent<UniversalAdditionalCameraData>();
+        if(d==null)d=c.gameObject.AddComponent<UniversalAdditionalCameraData>();
+        d.renderPostProcessing=true;
+    }
+    static void CreateGlobalVolume()
+    {
+        VolumeProfile profile=AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumePath);
+        if(profile==null)
+        {
+            profile=ScriptableObject.CreateInstance<VolumeProfile>();
+            AssetDatabase.CreateAsset(profile,VolumePath);
+        }
+        if(!profile.TryGet<Tonemapping>(out var tone))tone=profile.Add<Tonemapping>(true);
+        tone.mode.Override(TonemappingMode.ACES);
+        if(!profile.TryGet<Bloom>(out var bloom))bloom=profile.Add<Bloom>(true);
+        bloom.intensity.Override(.20f);
+        bloom.threshold.Override(1.35f);
+        bloom.scatter.Override(.52f);
+        if(!profile.TryGet<ColorAdjustments>(out var cc))cc=profile.Add<ColorAdjustments>(true);
+        cc.postExposure.Override(.08f);
+        cc.contrast.Override(10f);
+        cc.saturation.Override(-3f);
+        if(!profile.TryGet<Vignette>(out var vignette))vignette=profile.Add<Vignette>(true);
+        vignette.intensity.Override(.12f);
+        vignette.smoothness.Override(.25f);
+        EditorUtility.SetDirty(profile);
+        var obj=new GameObject("HighFidelity_ColorGrading");
+        var volume=obj.AddComponent<Volume>();
+        volume.isGlobal=true;volume.priority=10;
+        volume.sharedProfile=profile;
+    }
+    static void SetupSsaoFeature(UniversalRendererData renderer)
+    {
+        // Unity exposes the feature as a ScriptableRendererFeature; reflectively resolve URP's
+        // concrete type because its namespace/assembly visibility varies by URP patch version.
+        Type t=typeof(UniversalRendererData).Assembly.GetType("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
+        if(t==null){Debug.LogWarning("SSAO feature type unavailable; add Screen Space Ambient Occlusion in Renderer inspector.");return;}
+        foreach(var feature in renderer.rendererFeatures)
+            if(feature!=null && feature.GetType()==t)return;
+        var added=ScriptableObject.CreateInstance(t) as ScriptableRendererFeature;
+        if(added==null){Debug.LogWarning("Could not create URP SSAO feature");return;}
+        added.name="HighFidelity_SSAO";
+        AssetDatabase.AddObjectToAsset(added,renderer);
+        renderer.rendererFeatures.Add(added);
+        var sr=new SerializedObject(renderer);
+        var featureMap=sr.FindProperty("m_RendererFeatureMap");
+        if(featureMap!=null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(added,out string guid,out long localId))
+        {
+            int i=featureMap.arraySize;
+            featureMap.arraySize=i+1;
+            featureMap.GetArrayElementAtIndex(i).longValue=localId;
+            sr.ApplyModifiedPropertiesWithoutUndo();
+        }
+        EditorUtility.SetDirty(renderer);
+        added.Create();
+    }
+    [MenuItem("SALT LINE/2. Build Android APK")]
+    public static void BuildApk()
+    {
+        if(!File.Exists(ScenePath))Generate();
+        Directory.CreateDirectory("Build");
+        EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android,BuildTarget.Android);
+        var options=new BuildPlayerOptions
+        {
+            scenes=new[]{ScenePath},
+            locationPathName="Build/SaltLine-debug.apk",
+            target=BuildTarget.Android,
+            options=BuildOptions.Development | BuildOptions.AllowDebugging
+        };
+        var report=BuildPipeline.BuildPlayer(options);
+        if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded)
+            throw new Exception("Android APK build failed: "+report.summary.result);
+        Debug.Log("SALT LINE APK: "+options.locationPathName);
+    }
+    // For a licensed Unity Editor in CI: -batchmode -quit -executeMethod SaltLineSetup.CiBuild
+    public static void CiBuild() {Generate();BuildApk();}
+}
+#endif
