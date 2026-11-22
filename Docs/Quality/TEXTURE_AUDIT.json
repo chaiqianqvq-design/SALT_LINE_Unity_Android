@@ -1,0 +1,126 @@
+{
+  "heroBase": {
+    "brick": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "path": "Assets/Resources/Textures/brick-base.png"
+    },
+    "cobbles": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "path": "Assets/Resources/Textures/cobbles-base.png"
+    },
+    "concrete": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "path": "Assets/Resources/Textures/concrete-base.png"
+    },
+    "deck": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "path": "Assets/Resources/Textures/deck-base.png"
+    },
+    "fabric": {
+      "resolution": [
+        1024,
+        1024
+      ],
+      "path": "Assets/Resources/Textures/fabric-base.png"
+    },
+    "limestone": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "path": "Assets/Resources/Textures/limestone-base.png"
+    },
+    "painted": {
+      "resolution": [
+        1536,
+        1536
+      ],
+      "path": "Assets/Resources/Textures/painted-base.png"
+    },
+    "plaster": {
+      "resolution": [
+        2048,
+        2048
+      ],
+      "path": "Assets/Resources/Textures/plaster-base.png"
+    },
+    "steel": {
+      "resolution": [
+        1536,
+        1536
+      ],
+      "path": "Assets/Resources/Textures/steel-base.png"
+    }
+  },
+  "reliefNormals": {
+    "brick": [
+      1024,
+      1024
+    ],
+    "cobbles": [
+      1024,
+      1024
+    ],
+    "concrete": [
+      1024,
+      1024
+    ],
+    "deck": [
+      1024,
+      1024
+    ],
+    "limestone": [
+      1024,
+      1024
+    ],
+    "plaster": [
+      1024,
+      1024
+    ]
+  },
+  "heightMaps": {
+    "brick": [
+      1024,
+      1024
+    ],
+    "cobbles": [
+      1024,
+      1024
+    ],
+    "concrete": [
+      1024,
+      1024
+    ],
+    "deck": [
+      1024,
+      1024
+    ],
+    "limestone": [
+      1024,
+      1024
+    ],
+    "plaster": [
+      1024,
+      1024
+    ]
+  },
+  "generatedDetail": {
+    "hazard": "procedural stripe for visuals only",
+    "resolution": [
+      1024,
+      1024
+    ]
+  }
+}

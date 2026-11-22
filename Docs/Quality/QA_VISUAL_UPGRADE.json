@@ -1,0 +1,187 @@
+{
+  "sourcePixelValidation": {
+    "brick": {
+      "old": [
+        1024,
+        1024
+      ],
+      "new": [
+        2048,
+        2048
+      ],
+      "authoredSource": [
+        2048,
+        2048
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    },
+    "cobbles": {
+      "old": [
+        1024,
+        1024
+      ],
+      "new": [
+        2048,
+        2048
+      ],
+      "authoredSource": [
+        2048,
+        2048
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    },
+    "concrete": {
+      "old": [
+        1024,
+        1024
+      ],
+      "new": [
+        2048,
+        2048
+      ],
+      "authoredSource": [
+        2048,
+        2048
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    },
+    "deck": {
+      "old": [
+        1024,
+        1024
+      ],
+      "new": [
+        2048,
+        2048
+      ],
+      "authoredSource": [
+        2048,
+        2048
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    },
+    "fabric": {
+      "old": [
+        512,
+        512
+      ],
+      "new": [
+        1024,
+        1024
+      ],
+      "authoredSource": [
+        1024,
+        1024
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    },
+    "limestone": {
+      "old": [
+        1024,
+        1024
+      ],
+      "new": [
+        2048,
+        2048
+      ],
+      "authoredSource": [
+        2048,
+        2048
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    },
+    "painted": {
+      "old": [
+        1024,
+        1024
+      ],
+      "new": [
+        1536,
+        1536
+      ],
+      "authoredSource": [
+        1536,
+        1536
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 2.25
+    },
+    "plaster": {
+      "old": [
+        1024,
+        1024
+      ],
+      "new": [
+        2048,
+        2048
+      ],
+      "authoredSource": [
+        2048,
+        2048
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    },
+    "steel": {
+      "old": [
+        768,
+        768
+      ],
+      "new": [
+        1536,
+        1536
+      ],
+      "authoredSource": [
+        1536,
+        1536
+      ],
+      "losslessPixelMatch": true,
+      "totalPixelsRatio": 4.0
+    }
+  },
+  "unchangedGameplayFiles": {
+    "Assets/Resources/Maps/junction.json": true,
+    "Assets/Resources/Maps/tidal.json": true,
+    "Assets/Resources/Maps/weapons.json": true,
+    "Assets/Scripts/Core/GameData.cs": true,
+    "Assets/Scripts/Core/PhysicsSimulation.cs": true,
+    "Assets/Scripts/Network/NetworkRound.cs": true,
+    "Assets/Scripts/UI/MobileInput.cs": true,
+    "Coordinator/server.mjs": true
+  },
+  "renderSettings": {
+    "renderScale1": true,
+    "msaa4": true,
+    "shadow4096": true,
+    "cascades4": true,
+    "aces": true,
+    "ssao": true,
+    "hdr": true,
+    "bloom": true,
+    "fullMip": true
+  },
+  "preservedModels": {
+    "awm.glb": true,
+    "barrel_03.glb": true,
+    "carbine.glb": true,
+    "control-station.glb": true,
+    "exchanger.glb": true,
+    "industrial_caged_sconce.glb": true,
+    "junction-wagon.glb": true,
+    "old_military_crate.glb": true,
+    "operative.glb": true,
+    "portable_searchlight.glb": true,
+    "pump-module.glb": true,
+    "street-operative.glb": true,
+    "surge-gate.glb": true
+  },
+  "status": "PASS",
+  "heightMapsWithOriginalSource": 6,
+  "issues": []
+}

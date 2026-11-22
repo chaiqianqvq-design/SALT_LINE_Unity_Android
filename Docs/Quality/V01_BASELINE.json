@@ -1,0 +1,63 @@
+{
+  "gameplayAndModelsSha256": {
+    "Assets/Resources/Maps/junction.json": "58695b5b63901345289c1c23c59baa9689cfb1d7ccf60c3c11942fe9a042de52",
+    "Assets/Resources/Maps/tidal.json": "31b161e8cceb1e0b31f6f59b3e2e5a35d6d0508cb51a3a2b5a269bda2dcc3677",
+    "Assets/Resources/Maps/weapons.json": "d21b6818ed956cb869c295693ec73b46042031c3fbe3bf28a458fcf57165825c",
+    "Assets/Scripts/Core/GameData.cs": "37d1035035e274bbe272c31fd7214a1fc24f1589f62be35b18d1383df67c97ce",
+    "Assets/Scripts/Core/PhysicsSimulation.cs": "c746b6a737fd03ee70464d68c5ad83f090c0017609e052a017efe4c6edcaf0c4",
+    "Assets/Scripts/Network/NetworkRound.cs": "7d0842b5e6aa0c14bcb0ce849f7e6e2cc00e48eb08d1c9a9aede03abfb06edfc",
+    "Assets/Scripts/UI/MobileInput.cs": "0d12625d53be38fc9b0d0248c820a41762f423a55d410dd377e64abce4eb0056",
+    "Coordinator/server.mjs": "bf56a3d5c93c810d8de62b5b6addc0cd2ba07cdda152a36ccf119b5e3b53a430",
+    "Assets/Resources/Models/awm.glb": "8a240ba9d5d5fee5ebd0e69e955aefdeda080ea0dfc56084932e50e3a0cf553a",
+    "Assets/Resources/Models/barrel_03.glb": "e7d77243fffe040da659aedd6101505a5252ab65b61bc4d1d53e6ba5ccd1a5de",
+    "Assets/Resources/Models/carbine.glb": "56cc7ad008fd4a980abedc85d92f329b202062d670f0938edc96a8ad31446c53",
+    "Assets/Resources/Models/control-station.glb": "dfa220b152704504e9353a8c47585b4ad4704c9d8fac5893a714d0578f6c1146",
+    "Assets/Resources/Models/exchanger.glb": "e5515aee62c699e7836a784dc5abc9c939b61ac8ca8843470d40cb78d56809a2",
+    "Assets/Resources/Models/industrial_caged_sconce.glb": "dc94dbe2a46ddf0ac06f0f90710de4f6de967fe65c813ccaa9c8ce7f55870008",
+    "Assets/Resources/Models/junction-wagon.glb": "43f5bf0b711ad260fa407b454fbb14d97f80b62a62794cc72f38a36bd4128d3c",
+    "Assets/Resources/Models/old_military_crate.glb": "41cadc10d8a1e6cfb3ff383a868faa532a64b3ba54611d3babbe2016cb58af57",
+    "Assets/Resources/Models/operative.glb": "92d8ae8b15e3bc1901226e759b7994d796cf6aeabb0907e53ad727ae96088fd8",
+    "Assets/Resources/Models/portable_searchlight.glb": "d838a72723678fffa1a6b70d8ad3e4e192cffed164f74c6c189ed39cad2f1020",
+    "Assets/Resources/Models/pump-module.glb": "44e81f42db1ac701fba4c3fc4693d853dd03f6d3f81ceed927fcef50050181c0",
+    "Assets/Resources/Models/street-operative.glb": "c96e9c177571ebd7ca274553770f547c61fd44cc3b6fc843c0764f826a5ba3b5",
+    "Assets/Resources/Models/surge-gate.glb": "59e43fc525f40c798f84b33641e19a35779775470ae1e254d419a80a6a7859c8"
+  },
+  "baseTextureResolutionV01": {
+    "brick": [
+      1024,
+      1024
+    ],
+    "cobbles": [
+      1024,
+      1024
+    ],
+    "concrete": [
+      1024,
+      1024
+    ],
+    "deck": [
+      1024,
+      1024
+    ],
+    "fabric": [
+      512,
+      512
+    ],
+    "limestone": [
+      1024,
+      1024
+    ],
+    "painted": [
+      1024,
+      1024
+    ],
+    "plaster": [
+      1024,
+      1024
+    ],
+    "steel": [
+      768,
+      768
+    ]
+  }
+}
