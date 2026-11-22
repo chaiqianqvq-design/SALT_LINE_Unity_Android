@@ -26,6 +26,7 @@ public static class SaltLineSetup
         AssetDatabase.Refresh();
         SetupPipeline();
         SetupTextureImporters();
+        BuildRuntimeMaterials();
         GameObject player=AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPrefabPath);
         if(player==null)
         {
@@ -44,6 +45,10 @@ public static class SaltLineSetup
         c.transform.LookAt(Vector3.zero);
         ConfigureCamera(c);
         CreateGlobalVolume();
+        // Runtime maps use exponential-squared fog; retain that variant in the player.
+        RenderSettings.fog=true;
+        RenderSettings.fogMode=FogMode.ExponentialSquared;
+        RenderSettings.fogDensity=.0065f;
         var sun=new GameObject("Sun");
         Light light=sun.AddComponent<Light>();
         light.type=LightType.Directional;
@@ -122,7 +127,68 @@ public static class SaltLineSetup
         EditorUtility.SetDirty(urp);
         SetupSsaoFeature(renderer);
         GraphicsSettings.defaultRenderPipeline=urp;
-        QualitySettings.renderPipeline=urp;
+        int activeQuality=QualitySettings.GetQualityLevel();
+        for(int i=0;i<QualitySettings.names.Length;i++)
+        {
+            QualitySettings.SetQualityLevel(i,false);
+            QualitySettings.renderPipeline=urp;
+            QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
+            QualitySettings.globalTextureMipmapLimit=0;
+        }
+        QualitySettings.SetQualityLevel(activeQuality,false);
+    }
+    // Runtime Shader.Find calls are invisible to the build's dependency collector.
+    // Persist the actual materials/keywords in Resources so Android keeps their variants.
+    static void BuildRuntimeMaterials()
+    {
+        const string folder="Assets/Resources/RuntimeMaterials";
+        Directory.CreateDirectory(folder);
+        AssetDatabase.Refresh();
+        Shader lit=Shader.Find("Universal Render Pipeline/Lit");
+        if(lit==null)throw new Exception("Required URP Lit shader is missing");
+        foreach(string guid in AssetDatabase.FindAssets("t:Texture2D",new[]{"Assets/Resources/Textures"}))
+        {
+            string source=AssetDatabase.GUIDToAssetPath(guid);
+            if(!source.EndsWith("-base.png",StringComparison.OrdinalIgnoreCase))continue;
+            string style=Path.GetFileNameWithoutExtension(source).Replace("-base","");
+            string path=folder+"/"+style+".mat";
+            Material mat=AssetDatabase.LoadAssetAtPath<Material>(path);
+            if(mat==null){mat=new Material(lit);AssetDatabase.CreateAsset(mat,path);}
+            mat.shader=lit;
+            mat.shaderKeywords=Array.Empty<string>();
+            mat.SetTexture("_BaseMap",AssetDatabase.LoadAssetAtPath<Texture2D>(source));
+            mat.SetColor("_BaseColor",Color.white);
+            string[] maps={"normal","metallic","ao","height"};
+            string[] slots={"_BumpMap","_MetallicGlossMap","_OcclusionMap","_ParallaxMap"};
+            string[] keys={"_NORMALMAP","_METALLICSPECGLOSSMAP","_OCCLUSIONMAP","_PARALLAXMAP"};
+            for(int i=0;i<maps.Length;i++)
+            {
+                var texture=AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/Textures/"+style+"-"+maps[i]+".png");
+                mat.SetTexture(slots[i],texture);
+                if(texture!=null)mat.EnableKeyword(keys[i]);
+            }
+            mat.SetFloat("_BumpScale",1.05f);
+            mat.SetFloat("_OcclusionStrength",1f);
+            mat.SetFloat("_Parallax",style=="brick"?.014f:.009f);
+            mat.SetFloat("_Metallic",style=="steel"?.95f:style=="hazard"?.55f:.06f);
+            mat.SetFloat("_Smoothness",1f);
+            mat.enableInstancing=true;
+            EditorUtility.SetDirty(mat);
+        }
+        string[] shaders={"Universal Render Pipeline/Unlit","Universal Render Pipeline/Particles/Unlit"};
+        string[] names={"Tracer","ImpactSparks"};
+        for(int i=0;i<shaders.Length;i++)
+        {
+            var shader=Shader.Find(shaders[i]);
+            if(shader==null)throw new Exception("Required VFX shader is missing: "+shaders[i]);
+            string path=folder+"/"+names[i]+".mat";
+            var material=AssetDatabase.LoadAssetAtPath<Material>(path);
+            if(material==null){material=new Material(shader);AssetDatabase.CreateAsset(material,path);}
+            material.shader=shader;
+            EditorUtility.SetDirty(material);
+        }
+        AssetDatabase.SaveAssets();
+        Debug.Log("SALT LINE: runtime PBR and particle shader dependencies saved for Android.");
     }
     static void SetupTextureImporters()
     {
