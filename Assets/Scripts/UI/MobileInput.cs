@@ -17,7 +17,11 @@ namespace SaltLine
         private const int BtnAim=1, BtnJump=2, BtnCrouch=4, BtnReload=8, BtnCarbine=16, BtnAwm=32;
         public static bool Aiming => GameSettings.AimMode==1?aimHold:GameSettings.AimMode==2?(aimHold||aimToggle):aimToggle;
         public static void Activate() {active=true;moveFinger=lookFinger=-1;readFrame=-1;}
-        public static void Deactivate() {active=false;fire=false;move=look=Vector2.zero;}
+        public static void Deactivate()
+        {
+            active=false;fire=aimHold=aimToggle=jump=crouch=sprint=reload=false;
+            move=look=Vector2.zero;moveFinger=lookFinger=-1;nextEquip=0;touchPressedButtons=0;
+        }
         void Awake() {Instance=this;}
         private static Rect RectBL(float x,float y,float w,float h)
         {return new Rect(Screen.width*x,Screen.height*y,Screen.width*w,Screen.height*h);}
@@ -116,10 +120,14 @@ namespace SaltLine
             jump=false;reload=false;nextEquip=0;
             return p;
         }
+        private GUIStyle touchStyle;
         private void OnGUI()
         {
             if(!active || !Application.isMobilePlatform) return;
             float alpha=PlayerPrefs.GetFloat("hudAlpha",.68f);
+            if(touchStyle==null)touchStyle=new GUIStyle(GUI.skin.box);
+            touchStyle.fontSize=Mathf.RoundToInt(Mathf.Clamp(Screen.height*.032f,18f,32f));
+            touchStyle.alignment=TextAnchor.MiddleCenter;
             Color old=GUI.color;GUI.color=new Color(.92f,.96f,1f,alpha);
             ButtonBox(FireRect,"射击");ButtonBox(AimRect,"开镜");ButtonBox(JumpRect,"跳跃");
             ButtonBox(CrouchRect,"蹲下");ButtonBox(ReloadRect,"换弹");
@@ -127,11 +135,11 @@ namespace SaltLine
             ButtonBox(RectBL(.045f,.06f,.22f,.28f),"移动摇杆");
             GUI.color=old;
         }
-        private static void ButtonBox(Rect source,string label)
+        private void ButtonBox(Rect source,string label)
         {
             // IMGUI coordinates start at upper left; touch input starts at lower left.
             var r=new Rect(source.x,Screen.height-source.y-source.height,source.width,source.height);
-            GUI.Box(r,label);
+            GUI.Box(r,label,touchStyle);
         }
     }
 }
