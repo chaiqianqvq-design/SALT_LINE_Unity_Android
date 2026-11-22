@@ -39,6 +39,9 @@ namespace SaltLine
         private bool reconnecting=false,shouldReconnect=false;
         private Coroutine heartbeatRoutine;
         private RoomRecord[] rooms=Array.Empty<RoomRecord>();
+        private Vector2 lobbyScroll;
+        private bool showOnline;
+        private GUISkin readableSkin;
         private NetworkManager manager;
         private Camera menuCamera;
         void Awake(){Instance=this;Application.runInBackground=true;Time.fixedDeltaTime=1f/Rulebook.TickRate;}
@@ -210,28 +213,58 @@ namespace SaltLine
             shouldReconnect=false;reconnecting=false;
             if(!string.IsNullOrEmpty(roomCode)&&!string.IsNullOrEmpty(roomToken))
                 StartCoroutine(Post($"/v1/rooms/{roomCode}/leave",new TokenRequest{token=roomToken},_=>{}));
+            MobileInput.Deactivate();
             manager.Shutdown();
             roomCode="";roomToken="";Practice=false;showPause=false;busy=false;
             status="已离开对局";
         }
         void Update()
         {
-            if(menuCamera!=null)menuCamera.enabled=!manager.IsListening;
+            if(menuCamera!=null)
+            {
+                menuCamera.gameObject.SetActive(!manager.IsListening);
+                menuCamera.enabled=!manager.IsListening;
+            }
+            if(!manager.IsListening)MobileInput.Deactivate();
             if(Input.GetKeyDown(KeyCode.Escape))showPause=!showPause;
         }
         void OnGUI()
         {
-            int w=Screen.width,h=Screen.height;
+            if(manager==null)return;
+            Matrix4x4 oldMatrix=GUI.matrix;
+            GUISkin oldSkin=GUI.skin;
+            if(readableSkin==null)
+            {
+                readableSkin=Instantiate(oldSkin);
+                readableSkin.label.fontSize=20;readableSkin.label.wordWrap=true;
+                readableSkin.button.fontSize=20;readableSkin.button.fixedHeight=44;
+                readableSkin.textField.fontSize=20;readableSkin.textField.fixedHeight=38;
+                readableSkin.toggle.fontSize=20;readableSkin.toggle.fixedHeight=36;
+                readableSkin.box.fontSize=20;
+            }
+            Rect safe=Screen.safeArea;
+            float scale=safe.height/720f;
+            GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x,Screen.height-safe.yMax,0),Quaternion.identity,new Vector3(scale,scale,1));
+            GUI.skin=readableSkin;
+            try {DrawInterface(safe.width/scale,720f);}
+            finally {GUI.matrix=oldMatrix;GUI.skin=oldSkin;}
+        }
+        void DrawInterface(float w,float h)
+        {
             if(!manager.IsListening&&!reconnecting)
             {
-                float scale=Mathf.Min(w/1280f,h/720f);GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
-                GUILayout.BeginArea(new Rect(50,28,1160,680),GUI.skin.box);
-                GUILayout.Label("SALT LINE · 盐线 | UNITY LTS / ANDROID PROTOTYPE");
+                GUILayout.BeginArea(new Rect(28,24,Mathf.Min(660,w-56),h-48),GUI.skin.box);
+                lobbyScroll=GUILayout.BeginScrollView(lobbyScroll);
+                GUILayout.Label("SALT LINE · 盐线");
                 GUILayout.Label("地图: "+(mapIndex==0?"铸轨街区":"沉降渠 · 潮汐泵厅"));
-                GUILayout.BeginHorizontal();if(GUILayout.Button("铸轨街区",GUILayout.Width(180)))mapIndex=0;
-                if(GUILayout.Button("潮汐泵厅",GUILayout.Width(180)))mapIndex=1;GUILayout.EndHorizontal();
+                GUILayout.BeginHorizontal();if(GUILayout.Button("铸轨街区",GUILayout.Width(180))){mapIndex=0;WorldFactory.Instance.Build(mapIndex);}
+                if(GUILayout.Button("潮汐泵厅",GUILayout.Width(180))){mapIndex=1;WorldFactory.Instance.Build(mapIndex);}GUILayout.EndHorizontal();
                 if(GUILayout.Button("单人训练",GUILayout.Width(320),GUILayout.Height(44)))StartTraining();
-                GUILayout.Space(12);GUILayout.Label("玩家代号");nameText=GUILayout.TextField(nameText,18,GUILayout.Width(330));
+                GUILayout.Space(12);
+                if(GUILayout.Button(showOnline?"收起联机大厅":"联机大厅"))showOnline=!showOnline;
+                if(showOnline)
+                {
+                GUILayout.Label("玩家代号");nameText=GUILayout.TextField(nameText,18,GUILayout.Width(330));
                 GUILayout.Label("大厅协调服务 HTTPS/HTTP 地址（不是游戏服务器）");
                 CoordinatorUrl=GUILayout.TextField(CoordinatorUrl,GUILayout.Width(600));
                 GUILayout.BeginHorizontal();GUILayout.Label("容量: "+capacity,GUILayout.Width(70));capacity=Mathf.RoundToInt(GUILayout.HorizontalSlider(capacity,2,8,GUILayout.Width(200)));listed=GUILayout.Toggle(listed,"公开房间");GUILayout.EndHorizontal();
@@ -244,11 +277,12 @@ namespace SaltLine
                     GUILayout.BeginHorizontal();GUILayout.Label($"{r.code}  {r.map}   {r.players}/{r.capacity}",GUILayout.Width(310));
                     if(GUILayout.Button("加入",GUILayout.Width(70)))JoinRoom(r.code);GUILayout.EndHorizontal();
                 }
+                }
                 GUILayout.Label(status);
                 if(GUILayout.Button(showSettings?"收起设置":"操作 / 画质设置",GUILayout.Width(260)))showSettings=!showSettings;
                 if(showSettings)DrawSettings();
+                GUILayout.EndScrollView();
                 GUILayout.EndArea();
-                GUI.matrix=Matrix4x4.identity;
                 return;
             }
             var local=FindLocal();
@@ -281,7 +315,7 @@ namespace SaltLine
         }
         NetworkFpsActor FindLocal()
         {
-            foreach(var p in NetworkFpsActor.All)if(p!=null&&p.IsOwner)return p;
+            foreach(var p in NetworkFpsActor.All)if(p!=null&&p.IsSpawned&&p.IsOwner)return p;
             return null;
         }
         void DrawSettings()
