@@ -27,6 +27,7 @@ public static class SaltLineSetup
         SetupPipeline();
         SetupTextureImporters();
         BuildRuntimeMaterials();
+        ReimportModelsForUrp();
         GameObject player=AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPrefabPath);
         if(player==null)
         {
@@ -189,6 +190,36 @@ public static class SaltLineSetup
         }
         AssetDatabase.SaveAssets();
         Debug.Log("SALT LINE: runtime PBR and particle shader dependencies saved for Android.");
+    }
+    static void ReimportModelsForUrp()
+    {
+        // glTFast caches its first pipeline selection. The initial cloud import ran
+        // before this project's URP asset existed, so clear that Editor-only cache.
+        var flags=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+        foreach(Type type in new[]{typeof(GLTFast.RenderPipelineUtils),typeof(GLTFast.Materials.MaterialGenerator)})
+        {
+            var reset=type.GetMethod("ResetStaticsOnLoad",flags);
+            if(reset==null)throw new Exception("glTFast cache reset entry changed: "+type.FullName);
+            reset.Invoke(null,null);
+        }
+        AssetDatabase.SaveAssets();
+        foreach(string path in Directory.GetFiles("Assets/Resources/Models","*.glb",SearchOption.AllDirectories))
+        {
+            string normalized=path.Replace('\\','/');
+            AssetDatabase.ImportAsset(normalized,ImportAssetOptions.ForceUpdate|ImportAssetOptions.ForceSynchronousImport);
+            if(AssetDatabase.LoadAssetAtPath<GameObject>(normalized)==null)
+                throw new Exception("glTF model import failed: "+normalized);
+            int count=0;
+            foreach(var asset in AssetDatabase.LoadAllAssetsAtPath(normalized))
+            {
+                if(!(asset is Material material))continue;
+                count++;
+                if(material.shader==null || !material.shader.name.StartsWith("Shader Graphs/glTF",StringComparison.Ordinal))
+                    throw new Exception("Model material is incompatible with URP: "+normalized+" / "+material.name);
+            }
+            if(count==0)throw new Exception("No materials imported for model: "+normalized);
+            Debug.Log("SALT LINE URP model validated: "+normalized+" ("+count+" materials)");
+        }
     }
     static void SetupTextureImporters()
     {
