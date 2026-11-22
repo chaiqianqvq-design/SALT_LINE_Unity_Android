@@ -1,0 +1,60 @@
+{
+  "maps": {
+    "junction": {
+      "solids": 28,
+      "spawns": 8,
+      "width": 58,
+      "depth": 48
+    },
+    "tidal": {
+      "solids": 41,
+      "spawns": 8,
+      "width": 64,
+      "depth": 52
+    }
+  },
+  "models": {
+    "total": 13,
+    "animated": [
+      "street-operative.glb",
+      "operative.glb"
+    ]
+  },
+  "weapons": {
+    "carbine": {
+      "name": "DL-24 脉冲卡宾枪",
+      "magazine": 40,
+      "reserve": 200,
+      "fireTicks": 4,
+      "reloadTicks": 45,
+      "range": 65,
+      "bodyDamage": 34,
+      "headDamage": 62,
+      "aimFov": 0.75,
+      "recoil": 0.037,
+      "wallProbe": 1.48
+    },
+    "awm": {
+      "name": "AWM 栓动狙击步枪",
+      "magazine": 5,
+      "reserve": 35,
+      "fireTicks": 34,
+      "reloadTicks": 86,
+      "range": 120,
+      "bodyDamage": 105,
+      "headDamage": 140,
+      "aimFov": 0.325,
+      "recoil": 0.075,
+      "wallProbe": 1.88
+    }
+  },
+  "textures": {
+    "convertedPngCount": 46,
+    "sourceWebPCount": 36,
+    "ultraOriginalCount": 15
+  },
+  "cs_files": 11,
+  "issueCount": 0,
+  "issues": [],
+  "status": "PASS"
+}

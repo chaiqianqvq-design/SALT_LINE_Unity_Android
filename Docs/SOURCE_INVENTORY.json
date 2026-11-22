@@ -1,0 +1,57 @@
+{
+  "source": "SALT-LINE v0.13.1 fix1 deploy nested runtime",
+  "modelCount": 13,
+  "modelFiles": [
+    "street-operative.glb",
+    "junction-wagon.glb",
+    "surge-gate.glb",
+    "pump-module.glb",
+    "carbine.glb",
+    "barrel_03.glb",
+    "portable_searchlight.glb",
+    "old_military_crate.glb",
+    "industrial_caged_sconce.glb",
+    "operative.glb",
+    "awm.glb",
+    "control-station.glb",
+    "exchanger.glb"
+  ],
+  "maps": {
+    "tidal": {
+      "solidCount": 41,
+      "spawnCount": 8
+    },
+    "junction": {
+      "solidCount": 28,
+      "spawnCount": 8
+    }
+  },
+  "weapons": {
+    "carbine": {
+      "name": "DL-24 脉冲卡宾枪",
+      "magazine": 40,
+      "reserve": 200,
+      "fireTicks": 4,
+      "reloadTicks": 45,
+      "range": 65,
+      "bodyDamage": 34,
+      "headDamage": 62,
+      "aimFov": 0.75,
+      "recoil": 0.037,
+      "wallProbe": 1.48
+    },
+    "awm": {
+      "name": "AWM 栓动狙击步枪",
+      "magazine": 5,
+      "reserve": 35,
+      "fireTicks": 34,
+      "reloadTicks": 86,
+      "range": 120,
+      "bodyDamage": 105,
+      "headDamage": 140,
+      "aimFov": 0.325,
+      "recoil": 0.075,
+      "wallProbe": 1.88
+    }
+  }
+}
