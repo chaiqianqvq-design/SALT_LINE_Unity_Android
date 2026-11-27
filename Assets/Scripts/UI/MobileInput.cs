@@ -269,6 +269,8 @@ namespace SaltLine
         void OnGUI()
         {
             if(!active || GameplayBlocked || !Application.isMobilePlatform || Event.current.type!=EventType.Repaint)return;
+            int previousDepth=GUI.depth;
+            GUI.depth=-10;
             var controls=Layout();
             float alpha=Mathf.Clamp(PlayerPrefs.GetFloat("hudAlpha",.68f),.24f,1f);
             if(disc==null){disc=CircleMask(false);rim=CircleMask(true);CreateGlyphs();}
@@ -295,6 +297,7 @@ namespace SaltLine
             Tint(GuiRect(Centered(knob.x,knob.y,radius*.73f,radius*.73f)),disc,
                 moveFinger<0?Edge:Active,alpha*.9f);
             GUI.color=previous;
+            GUI.depth=previousDepth;
         }
 
         void DrawKey(Rect screenRect,int key,bool pressed,float alpha,bool main=false)
