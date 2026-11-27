@@ -59,7 +59,7 @@ report['renderSettings']={k:(v in editor) for k,v in expected.items()}
 assert_check(all(report['renderSettings'].values()), 'missing requested render settings')
 assert_check('ASTC_4x4' in importer and 'maxTextureSize=4096' in importer,
              'importer must retain texture fidelity')
-assert_check('QualityBlockMesh.Build(' in world and '_PARALLAXMAP' in world and 'AddArchitecturalDetails' in world,
+assert_check('QualityBlockMesh.Build(' in world and 'Resources.Load<Material>("RuntimeMaterials/"+style)' in world and '_PARALLAXMAP' in editor and 'AddArchitecturalDetails' in world,
              'visual geometry/material changes missing')
 assert_check('ShotVfx.Spawn(from,to)' in weapon,'visible ballistic VFX not connected')
 assert_check('QualitySettings.globalTextureMipmapLimit=0' in (AS/'Scripts/Rendering/HighFidelityDeviceGuard.cs').read_text(),
