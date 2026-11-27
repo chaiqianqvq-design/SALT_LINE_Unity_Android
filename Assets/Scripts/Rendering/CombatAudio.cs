@@ -1,0 +1,219 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SaltLine
+{
+    // Original procedural sound bank. All samples are synthesized once and played through a bounded pool.
+    public sealed class CombatAudio : MonoBehaviour
+    {
+        public enum Cue { Shot, Swing, Equip, Reload, Casing, Impact, Step }
+        const int SampleRate=24000;
+        static CombatAudio instance;
+        readonly Dictionary<int,AudioClip> clips=new Dictionary<int,AudioClip>();
+        readonly AudioSource[] voices=new AudioSource[20];
+        readonly AudioLowPassFilter[] filters=new AudioLowPassFilter[20];
+        AudioSource music,ambience;
+        int next, map=-1;
+
+        public static void Play(Cue cue,Vector3 position,bool local,int variant=0)
+        {
+            Ensure().PlayVoice(cue,position,local,variant);
+        }
+
+        public static void SetScene(int arena,bool inMatch)
+        {
+            Ensure().UpdateLoops(arena,inMatch);
+        }
+
+        static CombatAudio Ensure()
+        {
+            if(instance==null) instance=new GameObject("SaltLine Audio").AddComponent<CombatAudio>();
+            return instance;
+        }
+
+        void Awake()
+        {
+            for(int i=0;i<voices.Length;i++)
+            {
+                var emitter=new GameObject("Voice "+i);
+                emitter.transform.SetParent(transform,false);
+                voices[i]=emitter.AddComponent<AudioSource>();
+                voices[i].playOnAwake=false;
+                voices[i].rolloffMode=AudioRolloffMode.Logarithmic;
+                voices[i].minDistance=2.5f;
+                voices[i].maxDistance=60f;
+                voices[i].dopplerLevel=0;
+                filters[i]=emitter.AddComponent<AudioLowPassFilter>();
+                filters[i].enabled=false;
+            }
+            music=LoopSource("Menu Music",BuildLoop(-1));
+            ambience=LoopSource("Environment",null);
+        }
+
+        AudioSource LoopSource(string label,AudioClip clip)
+        {
+            GameObject emitter=new GameObject(label);
+            emitter.transform.SetParent(transform,false);
+            var audio=emitter.AddComponent<AudioSource>();
+            audio.playOnAwake=false;
+            audio.loop=true;
+            audio.clip=clip;
+            return audio;
+        }
+
+        void UpdateLoops(int arena,bool inMatch)
+        {
+            music.volume=GameSettings.MusicVolume*.31f;
+            ambience.volume=GameSettings.EffectsVolume*.25f;
+            if(inMatch==music.isPlaying)
+            {
+                if(inMatch)music.Stop();
+                else music.Play();
+            }
+            if(!inMatch)
+            {
+                if(ambience.isPlaying)ambience.Stop();
+                return;
+            }
+            if(arena!=map || ambience.clip==null)
+            {
+                if(ambience.clip!=null) Destroy(ambience.clip);
+                map=arena;
+                ambience.clip=BuildLoop(arena);
+            }
+            if(!ambience.isPlaying)ambience.Play();
+        }
+
+        void PlayVoice(Cue cue,Vector3 position,bool local,int variant)
+        {
+            if(GameSettings.EffectsVolume<=0) return;
+            Camera camera=Camera.main;
+            if(camera==null)
+            {
+                var listeners=FindObjectsByType<AudioListener>(FindObjectsSortMode.None);
+                if(listeners.Length!=0)camera=listeners[0].GetComponent<Camera>();
+            }
+            Vector3 offset=camera==null?Vector3.zero:position-camera.transform.position;
+            if(!local && offset.sqrMagnitude>65f*65f)return;
+            int index=next;
+            for(int i=0;i<voices.Length;i++)
+            {
+                int candidate=(next+i)%voices.Length;
+                if(!voices[candidate].isPlaying){index=candidate;break;}
+            }
+            next=(index+1)%voices.Length;
+            AudioSource voice=voices[index];
+            voice.Stop();
+            voice.transform.position=position;
+            voice.spatialBlend=local?0f:1f;
+            voice.pitch=1f+.035f*((index%5)-2);
+            voice.priority=local?32:96;
+            bool occluded=false;
+            var world=WorldFactory.Instance;
+            if(!local && camera!=null && world!=null && world.Arena!=null && offset.sqrMagnitude>.01f)
+            {
+                float distance=offset.magnitude;
+                occluded=Movement.WorldRay(world.Arena,camera.transform.position,offset/distance,distance)<distance-.15f;
+            }
+            filters[index].enabled=occluded;
+            filters[index].cutoffFrequency=1600f;
+            float gain=cue==Cue.Shot?.62f:cue==Cue.Step?.27f:.35f;
+            voice.volume=gain*GameSettings.EffectsVolume*(occluded?.42f:1f);
+            int key=(int)cue*32+Mathf.Clamp(variant,0,31);
+            if(!clips.TryGetValue(key,out AudioClip clip))
+            {
+                clip=BuildCue(cue,variant);
+                clips.Add(key,clip);
+            }
+            voice.clip=clip;
+            voice.Play();
+        }
+
+        static AudioClip BuildCue(Cue cue,int variant)
+        {
+            bool shot=cue==Cue.Shot;
+            float length=shot?(variant==2?.66f:.42f):cue==Cue.Step?.21f:.28f;
+            var pcm=new float[Mathf.CeilToInt(SampleRate*length)];
+            var random=new System.Random(711+(int)cue*23+variant);
+            float low=0,previous=0;
+            float[] bodyPitch={109f,143f,72f,128f};
+            for(int i=0;i<pcm.Length;i++)
+            {
+                float t=i/(float)SampleRate;
+                float n=(float)random.NextDouble()*2f-1f;
+                low+=(n-low)*(shot?.12f:.045f);
+                float bright=n-previous;
+                previous=n;
+                float value;
+                switch(cue)
+                {
+                    case Cue.Shot:
+                        float pitch=bodyPitch[Mathf.Clamp(variant,0,3)];
+                        float crack=bright*.24f*Mathf.Exp(-t*115f)+low*.78f*Mathf.Exp(-t*31f);
+                        float body=Mathf.Sin(2f*Mathf.PI*(pitch*t+7f*(1f-Mathf.Exp(-t*13f))))*.34f*Mathf.Exp(-t*33f);
+                        float tail=low*.29f*Mathf.Exp(-t*(variant==2?9f:16f));
+                        value=crack+body+tail;
+                        break;
+                    case Cue.Swing:
+                        value=low*Mathf.Sin(Mathf.PI*Mathf.Clamp01(t/.22f))*.58f;
+                        break;
+                    case Cue.Step:
+                        float grit=variant==2?.56f:.22f;
+                        value=(low*.88f+bright*grit)*Mathf.Exp(-t*(variant==2?17f:31f));
+                        break;
+                    default:
+                        float contact=variant==2?420f:1370f;
+                        float click=bright*.34f*Mathf.Exp(-t*68f);
+                        float ring=Mathf.Sin(2f*Mathf.PI*contact*t)*Mathf.Exp(-t*(variant==1?27f:51f))*.32f;
+                        float latch=t>.084f && cue==Cue.Reload?low*.42f*Mathf.Exp(-(t-.084f)*53f):0f;
+                        value=click+ring+latch;
+                        break;
+                }
+                float window=Mathf.Min(1f,Mathf.Min(i/15f,(pcm.Length-1-i)/240f));
+                pcm[i]=Mathf.Clamp(value,-.8f,.8f)*window;
+            }
+            return CreateClip(cue+" "+variant,pcm);
+        }
+
+        static AudioClip BuildLoop(int arena)
+        {
+            const int length=8;
+            var pcm=new float[SampleRate*length];
+            var rng=new System.Random(377+arena);
+            float low=0;
+            for(int i=0;i<pcm.Length;i++)
+            {
+                float t=i/(float)SampleRate;
+                float envelope=Mathf.Min(1f,Mathf.Min(t,length-t)*3f);
+                low+=((float)rng.NextDouble()*2f-1f-low)*.012f;
+                if(arena==-1)
+                {
+                    float pump=.55f+.45f*Mathf.Sin(2*Mathf.PI*.25f*t);
+                    pcm[i]=(Mathf.Sin(2*Mathf.PI*55f*t)*.14f+
+                        Mathf.Sin(2*Mathf.PI*82.5f*t)*.054f*pump+Mathf.Sin(2*Mathf.PI*110f*t)*.035f*pump)*envelope;
+                }
+                else if(arena==1)
+                    pcm[i]=(low*.31f+Mathf.Sin(2f*Mathf.PI*57f*t)*.13f)*envelope;
+                else
+                    pcm[i]=low*(.5f+.24f*Mathf.Sin(2f*Mathf.PI*.375f*t))*envelope;
+            }
+            return CreateClip(arena==-1?"SaltLine Menu":"SaltLine Ambience",pcm);
+        }
+
+        static AudioClip CreateClip(string label,float[] pcm)
+        {
+            AudioClip clip=AudioClip.Create(label,pcm.Length,1,SampleRate,false);
+            clip.SetData(pcm,0);
+            return clip;
+        }
+
+        void OnDestroy()
+        {
+            foreach(var clip in clips.Values) Destroy(clip);
+            if(music!=null && music.clip!=null)Destroy(music.clip);
+            if(ambience!=null && ambience.clip!=null)Destroy(ambience.clip);
+            if(instance==this)instance=null;
+        }
+    }
+}
