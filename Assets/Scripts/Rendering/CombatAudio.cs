@@ -107,7 +107,7 @@ namespace SaltLine
             voice.Stop();
             voice.transform.position=position;
             voice.spatialBlend=local?0f:1f;
-            voice.pitch=1f+.035f*((index%5)-2);
+            voice.pitch=1f+(cue==Cue.Shot?.008f:.035f)*((index%5)-2);
             voice.priority=local?32:96;
             bool occluded=false;
             var world=WorldFactory.Instance;
@@ -132,29 +132,21 @@ namespace SaltLine
 
         static AudioClip BuildCue(Cue cue,int variant)
         {
-            bool shot=cue==Cue.Shot;
-            float length=shot?(variant==2?.66f:.42f):cue==Cue.Step?.21f:.28f;
+            if(cue==Cue.Shot)return BuildShot(variant);
+            float length=cue==Cue.Step?.21f:.28f;
             var pcm=new float[Mathf.CeilToInt(SampleRate*length)];
             var random=new System.Random(711+(int)cue*23+variant);
             float low=0,previous=0;
-            float[] bodyPitch={109f,143f,72f,128f};
             for(int i=0;i<pcm.Length;i++)
             {
                 float t=i/(float)SampleRate;
                 float n=(float)random.NextDouble()*2f-1f;
-                low+=(n-low)*(shot?.12f:.045f);
+                low+=(n-low)*.045f;
                 float bright=n-previous;
                 previous=n;
                 float value;
                 switch(cue)
                 {
-                    case Cue.Shot:
-                        float pitch=bodyPitch[Mathf.Clamp(variant,0,3)];
-                        float crack=bright*.24f*Mathf.Exp(-t*115f)+low*.78f*Mathf.Exp(-t*31f);
-                        float body=Mathf.Sin(2f*Mathf.PI*(pitch*t+7f*(1f-Mathf.Exp(-t*13f))))*.34f*Mathf.Exp(-t*33f);
-                        float tail=low*.29f*Mathf.Exp(-t*(variant==2?9f:16f));
-                        value=crack+body+tail;
-                        break;
                     case Cue.Swing:
                         value=low*Mathf.Sin(Mathf.PI*Mathf.Clamp01(t/.22f))*.58f;
                         break;
@@ -174,6 +166,45 @@ namespace SaltLine
                 pcm[i]=Mathf.Clamp(value,-.8f,.8f)*window;
             }
             return CreateClip(cue+" "+variant,pcm);
+        }
+
+        static AudioClip BuildShot(int variant)
+        {
+            var profile=variant switch
+            {
+                // AK: dry crack and a short mechanical rattle.
+                0=>(length:.40f,pitch:114f,edge:.43f,body:.46f,tail:.23f,bodyDecay:38f,tailDecay:14f,metal:.16f),
+                // Suppressed M4: rounded burst with a short action click.
+                1=>(length:.26f,pitch:183f,edge:.19f,body:.26f,tail:.09f,bodyDecay:64f,tailDecay:28f,metal:.22f),
+                // AWP: low report and a longer, darker reflection tail.
+                2=>(length:.76f,pitch:66f,edge:.52f,body:.58f,tail:.42f,bodyDecay:20f,tailDecay:7.2f,metal:.05f),
+                // Pistol: sharp leading edge and a hollow midrange slap.
+                _=>(length:.36f,pitch:154f,edge:.57f,body:.37f,tail:.17f,bodyDecay:45f,tailDecay:17f,metal:.12f)
+            };
+            var pcm=new float[Mathf.CeilToInt(SampleRate*profile.length)];
+            var random=new System.Random(1201+variant);
+            float bass=0f,mid=0f,previous=0f;
+            for(int i=0;i<pcm.Length;i++)
+            {
+                float time=i/(float)SampleRate;
+                float noise=(float)random.NextDouble()*2f-1f;
+                mid+=(noise-mid)*.15f;
+                bass+=(noise-bass)*.031f;
+                float crack=(noise-previous)*profile.edge*Mathf.Exp(-time*(variant==1?320f:210f));
+                previous=noise;
+                float phase=2f*Mathf.PI*(profile.pitch*time+2.5f*(1f-Mathf.Exp(-time*32f)));
+                float body=(Mathf.Sin(phase)*.48f+mid*.90f+bass*.70f)*
+                    profile.body*Mathf.Exp(-time*profile.bodyDecay);
+                float echoTime=Mathf.Max(0f,time-(variant==2?.048f:.026f));
+                float tail=(mid*.72f+bass*1.3f)*profile.tail*
+                    Mathf.Clamp01(echoTime*90f)*Mathf.Exp(-echoTime*profile.tailDecay);
+                float clickTime=Mathf.Max(0f,time-(variant==1?.038f:.055f));
+                float action=(noise*.55f+Mathf.Sin(2f*Mathf.PI*1430f*clickTime)*.45f)*
+                    profile.metal*Mathf.Clamp01(clickTime*900f)*Mathf.Exp(-clickTime*120f);
+                float window=Mathf.Min(1f,Mathf.Min(i/12f,(pcm.Length-1-i)/240f));
+                pcm[i]=Mathf.Clamp(crack+body+tail+action,-.88f,.88f)*window;
+            }
+            return CreateClip("Shot "+variant,pcm);
         }
 
         static AudioClip BuildLoop(int arena)
