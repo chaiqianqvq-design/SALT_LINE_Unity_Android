@@ -28,10 +28,14 @@ namespace SaltLine
                 Destroy(world);
                 ReleaseMapMeshes();
             }
+            Array.Clear(practicals,0,practicals.Length);
+            localReflection=null;
             Arena=Arenas.Load(index);Index=index;
             world=new GameObject("World_"+Arena.id+"_HighFidelity");
             world.transform.SetParent(transform,false);
-            Box("Ground",new Vector3(0,-.25f,0),new Vector3(Arena.width,.5f,Arena.depth),index==1?"concrete":"cobbles",.01f);
+            string ground=index==2?"sand":index==1?"concrete":"cobbles";
+            float floorTiling=index==2?3.4f:2.25f;
+            Box("Ground",new Vector3(0,-.25f,0),new Vector3(Arena.width,.5f,Arena.depth),ground,.01f,floorTiling);
             for(int i=0;i<Arena.solids.Length;i++)
             {
                 ArenaBlock b=Arena.solids[i];
@@ -58,18 +62,23 @@ namespace SaltLine
                 if(index==1)AddTidalCatwalkRails(b);
             }
             if(index==1)AddTidalInterior();
-            DecorativeProps(index);
-            AddDrainageAndRoadMarkings(index);
-            AddPracticalLighting();
+            if(index==2)AddDryChannelSurfaces();
+            else
+            {
+                DecorativeProps(index);
+                AddDrainageAndRoadMarkings(index);
+                AddPracticalLighting();
+            }
             AddAmbientReflection();
             RenderSettings.ambientMode=AmbientMode.Trilight;
             RenderSettings.ambientSkyColor=new Color(.41f,.50f,.60f);
             RenderSettings.ambientEquatorColor=new Color(.24f,.28f,.34f);
-            RenderSettings.ambientGroundColor=new Color(.11f,.14f,.18f);
+            RenderSettings.ambientGroundColor=index==2?new Color(.23f,.18f,.12f):new Color(.11f,.14f,.18f);
             RenderSettings.fog=true;
             RenderSettings.fogMode=FogMode.ExponentialSquared;
-            RenderSettings.fogColor=index==1 ? new Color(.24f,.33f,.41f) : new Color(.32f,.37f,.43f);
-            RenderSettings.fogDensity=index==1?.0035f:.0065f;
+            RenderSettings.fogColor=index==2?new Color(.54f,.48f,.40f):index==1
+                ?new Color(.24f,.33f,.41f):new Color(.32f,.37f,.43f);
+            RenderSettings.fogDensity=index==2?.0026f:index==1?.0035f:.0065f;
             ApplyLighting(GameSettings.HighQuality);
         }
         string MaterialStyle(string source)
@@ -84,13 +93,13 @@ namespace SaltLine
                 default:return source;
             }
         }
-        GameObject Box(string name,Vector3 position,Vector3 dimensions,string style,float bevel=.028f)
+        GameObject Box(string name,Vector3 position,Vector3 dimensions,string style,float bevel=.028f,float tile=2.25f)
         {
             var g=new GameObject(name);
             g.transform.SetParent(world.transform,false);
             g.transform.localPosition=position;
             var mf=g.AddComponent<MeshFilter>();
-            mf.sharedMesh=QualityBlockMesh.Build(dimensions,bevel);
+            mf.sharedMesh=QualityBlockMesh.Build(dimensions,bevel,tile);
             mapMeshes.Add(mf.sharedMesh);
             var renderer=g.AddComponent<MeshRenderer>();
             renderer.sharedMaterial=GetMaterial(style);
@@ -196,6 +205,25 @@ namespace SaltLine
             go.GetComponent<MeshRenderer>().sharedMaterial=GetMaterial(material);
             Destroy(go.GetComponent<Collider>());
         }
+        void AddDryChannelSurfaces()
+        {
+            // The dry central bed is sand. Only the service margins have low stone curbs.
+            for(int side=-1;side<=1;side+=2)
+            {
+                for(int section=-2;section<=2;section++)
+                {
+                    float x=side*(3.52f+.11f*(section&1));
+                    float z=section*8.7f+side*.75f;
+                    Box("DryDrainLimestoneEdge",new Vector3(x,.013f,z),
+                        new Vector3(.16f,.025f,4.75f),"limestone",.003f);
+                }
+            }
+            Box("WestServicePaving",new Vector3(-20.9f,.003f,-8.1f),
+                new Vector3(7.2f,.005f,7.8f),"limestone",.001f);
+            Box("EastServiceApron",new Vector3(18.2f,.003f,7.9f),
+                new Vector3(6.1f,.005f,5.8f),"concrete",.001f);
+        }
+
         void AddDrainageAndRoadMarkings(int index)
         {
             // Sunken-looking plated drain markers: 100% noncollidable decoration above existing ground.
@@ -236,7 +264,14 @@ namespace SaltLine
         {
             var sun=RenderSettings.sun;
             if(sun!=null)
-                sun.transform.rotation=Index==1 ? Quaternion.Euler(21f,-69f,0) : Quaternion.Euler(52f,-34f,0);
+            {
+                sun.transform.rotation=Index==2?Quaternion.Euler(39f,31f,0):Index==1
+                    ?Quaternion.Euler(21f,-69f,0):Quaternion.Euler(52f,-34f,0);
+                sun.intensity=high?2.40f:1.7f;
+                sun.shadowStrength=high?1f:.92f;
+                sun.color=Index==2?new Color(1f,.87f,.70f):high
+                    ?new Color(1f,.88f,.70f):new Color(1f,.91f,.78f);
+            }
             for(int i=0;i<practicals.Length;i++)
             {
                 var lamp=practicals[i];

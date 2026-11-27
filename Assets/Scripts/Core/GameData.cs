@@ -36,9 +36,17 @@ namespace SaltLine
     }
     public static class Arenas
     {
+        static readonly string[] MapIds={"junction","tidal","dry-channel"};
+        static readonly string[] MapNames={"铸轨街区","潮汐泵厅","风蚀水渠"};
+
+        public static int Count => MapIds.Length;
+        public static string Id(int index) => MapIds[Mathf.Clamp(index,0,MapIds.Length-1)];
+        public static string Name(int index) => MapNames[Mathf.Clamp(index,0,MapNames.Length-1)];
+        public static int IndexOf(string id) => Array.IndexOf(MapIds,id);
+
         public static ArenaSpec Load(int index)
         {
-            TextAsset map = Resources.Load<TextAsset>("Maps/" + (index == 1 ? "tidal" : "junction"));
+            TextAsset map = Resources.Load<TextAsset>("Maps/" + Id(index));
             if (map == null) throw new InvalidOperationException("Missing map Resources/Maps");
             ArenaSpec arena = JsonUtility.FromJson<ArenaSpec>(map.text);
             if (arena.spawns == null || arena.spawns.Length != 8 || arena.solids == null)
