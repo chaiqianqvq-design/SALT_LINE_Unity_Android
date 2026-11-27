@@ -17,6 +17,8 @@ namespace SaltLine
         private int confirmedPlayers;
         private bool creatingRoom, codeEntry, lobbyConnection, roomsLoading, hideFull, showHudEditor;
         private float refreshAt;
+        private string probingRoom="";
+        private readonly Dictionary<string,(int ms,float until)> roomLatency=new Dictionary<string,(int,float)>();
         private readonly List<RoomRecord> visibleRooms = new List<RoomRecord>();
 
         IEnumerator CaptureMapPreviews()
@@ -236,6 +238,13 @@ namespace SaltLine
                 GUI.EndScrollView();
             }
 
+            if (selected!=null && Event.current.type==EventType.Repaint && probingRoom.Length==0 &&
+                (!roomLatency.TryGetValue(selected.code,out var sample) || Time.unscaledTime>=sample.until))
+            {
+                probingRoom=selected.code;
+                StartCoroutine(ProbeRoom(selected.code,CoordinatorUrl));
+            }
+
             string notice = status.Length > 0 ? status : roomsError;
             GUI.Label(new Rect(left.x, left.yMax - 34, left.width - 174, 33), notice, captionStyle);
             if (GUI.Button(new Rect(left.xMax - 168, left.yMax - 39, 81, 39), "连接设置", quietStyle)) lobbyConnection = true;
@@ -264,7 +273,7 @@ namespace SaltLine
             GUI.Label(new Rect(titleX, rect.y + 45, rect.width - picture - 104, 33), host, captionStyle);
             Fill(new Rect(rect.xMax - 95, rect.y + 15, 1, 53), Edge);
             GUI.Label(new Rect(rect.xMax - 89, rect.y + 11, 76, 28), $"{room.players}/{room.capacity}", rightValueStyle);
-            GUI.Label(new Rect(rect.xMax - 89, rect.y + 43, 76, 28), "延迟 --", rightValueStyle);
+            GUI.Label(new Rect(rect.xMax - 89, rect.y + 43, 76, 28), ReadLatency(room.code), rightValueStyle);
             return GUI.Button(rect, GUIContent.none, GUIStyle.none);
         }
 
@@ -289,7 +298,7 @@ namespace SaltLine
                 float y = hero.yMax + 12;
                 DetailLine(x, y, inner, "房主", string.IsNullOrEmpty(room.hostName) ? "未知" : room.hostName);
                 DetailLine(x, y + 27, inner, "人数", $"{room.players}/{room.capacity}");
-                DetailLine(x, y + 54, inner, "到房主的延迟", "--");
+                DetailLine(x, y + 54, inner, "房主 UDP 探测", ReadLatency(room.code));
                 DetailLine(x, y + 81, inner, "状态", RoomState(room));
                 Fill(new Rect(x, y + 115, inner, 1), Edge);
                 if (room.roster != null)
@@ -321,6 +330,32 @@ namespace SaltLine
             GUI.enabled = enabled;
         }
 
+        string ReadLatency(string code)
+        {
+            if(roomLatency.TryGetValue(code,out var result) && result.ms>0 && Time.unscaledTime<result.until)
+                return $"约 {result.ms} ms";
+            return probingRoom==code?"检测中":"—";
+        }
+
+        IEnumerator ProbeRoom(string code,string coordinator)
+        {
+            RoomReply reply=null;
+            yield return Post($"/v1/rooms/{code}/probe",new TokenRequest{protocol=NetworkProtocol},r=>reply=r);
+            int ping=-1;
+            if(reply!=null && reply.ok && reply.port>=1 && reply.port<=65535 && !string.IsNullOrEmpty(reply.challenge))
+            {
+                var sample=RoomLatency.Measure(reply.hostIp,reply.port,reply.challenge);
+                while(!sample.IsCompleted)yield return null;
+                if(sample.Status==System.Threading.Tasks.TaskStatus.RanToCompletion)ping=sample.Result;
+            }
+            if(coordinator==CoordinatorUrl)
+            {
+                if(roomLatency.Count>=128)roomLatency.Clear();
+                roomLatency[code]=(ping,Time.unscaledTime+(ping<0?18f:10f));
+            }
+            probingRoom="";
+        }
+
         void DetailLine(float x, float y, float width, string label, string value)
         {
             GUI.Label(new Rect(x + 2, y, width * .5f, 25), label, captionStyle);
@@ -346,6 +381,7 @@ namespace SaltLine
                 {
                     CoordinatorUrl = CoordinatorUrl.Trim();
                     rooms = Array.Empty<RoomRecord>();
+                    roomLatency.Clear();
                     selectedRoomCode = "";
                     lobbyScroll = Vector2.zero;
                     PlayerPrefs.SetString("lobbyCoordinatorUrl", CoordinatorUrl);

@@ -18,6 +18,8 @@ namespace SaltLine
         public static float Scope { get => PlayerPrefs.GetFloat("scope",.55f); set => PlayerPrefs.SetFloat("scope",Mathf.Clamp(value,.2f,1.6f)); }
         public static float Mouse { get => PlayerPrefs.GetFloat("mouse",1f); set => PlayerPrefs.SetFloat("mouse",Mathf.Clamp(value,.2f,3f)); }
         public static float Volume { get => PlayerPrefs.GetFloat("volume",.7f); set {PlayerPrefs.SetFloat("volume",Mathf.Clamp01(value));AudioListener.volume=Mathf.Clamp01(value);} }
+        public static float EffectsVolume { get => PlayerPrefs.GetFloat("effectsVolume",.75f); set => PlayerPrefs.SetFloat("effectsVolume",Mathf.Clamp01(value)); }
+        public static float MusicVolume { get => PlayerPrefs.GetFloat("musicVolume",.52f); set => PlayerPrefs.SetFloat("musicVolume",Mathf.Clamp01(value)); }
         public static bool AutoSprint { get => PlayerPrefs.GetInt("sprint",1)==1; set => PlayerPrefs.SetInt("sprint",value?1:0); }
         public static bool InvertTouch { get => PlayerPrefs.GetInt("invert",0)==1; set => PlayerPrefs.SetInt("invert",value?1:0); }
         public static int AimMode { get => Mathf.Clamp(PlayerPrefs.GetInt("aimMode",1),0,2); set => PlayerPrefs.SetInt("aimMode",Mathf.Clamp(value,0,2)); }
