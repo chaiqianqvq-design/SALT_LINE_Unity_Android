@@ -250,6 +250,7 @@ namespace SaltLine
         {
             lightingHigh=GameSettings.HighQuality;
             if(highGrade!=null)highGrade.weight=lightingHigh?1f:0f;
+            WorldFactory.Instance?.ApplyLighting(lightingHigh);
             if(sun==null)return;
             sun.intensity=lightingHigh?2.40f:1.7f;
             sun.shadowStrength=lightingHigh?1f:.92f;
