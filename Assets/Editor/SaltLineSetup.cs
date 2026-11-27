@@ -16,7 +16,8 @@ public static class SaltLineSetup
     const string ScenePath="Assets/Scenes/SaltLine.unity";
     const string PlayerPrefabPath="Assets/Resources/Prefabs/NetworkPlayer.prefab";
     const string UrpPath="Assets/Settings/SaltLineURP.asset";
-    const string HighUrpPath="Assets/Settings/SaltLineURPHigh.asset";
+    const string QualityFolder="Assets/Resources/Quality";
+    const string V7MediumUrpPath=QualityFolder+"/Preset2.asset";
     const string VolumePath="Assets/Settings/SaltLineHighFidelityVolume.asset";
     [MenuItem("SALT LINE/1. Generate URP and scene")]
     public static void Generate()
@@ -106,9 +107,12 @@ public static class SaltLineSetup
             AssetDatabase.CreateAsset(renderer,"Assets/Settings/SaltLineRenderer.asset");
         }
         var urp=ConfigurePipelineAsset(UrpPath,renderer,high:false);
-        var highUrp=ConfigurePipelineAsset(HighUrpPath,renderer,high:true);
+        Directory.CreateDirectory(QualityFolder);
+        AssetDatabase.Refresh();
+        // Use the same generated asset for the previous highest tier and the V7 medium preset.
+        var highUrp=ConfigurePipelineAsset(V7MediumUrpPath,renderer,high:true);
         SetupSsaoFeature(renderer);
-        SetupQualityPresets(renderer);
+        SetupQualityPresets(renderer,highUrp);
         GraphicsSettings.defaultRenderPipeline=urp;
         int activeQuality=QualitySettings.GetQualityLevel();
         int highest=QualitySettings.names.Length-1;
@@ -124,25 +128,35 @@ public static class SaltLineSetup
         }
         QualitySettings.SetQualityLevel(activeQuality,false);
     }
-    static void SetupQualityPresets(UniversalRendererData renderer)
+    static void SetupQualityPresets(UniversalRendererData renderer,UniversalRenderPipelineAsset medium)
     {
-        const string folder="Assets/Resources/Quality";
-        Directory.CreateDirectory(folder);
-        AssetDatabase.Refresh();
-        float[] scales={.64f,.86f,1.15f,1.22f,1.35f};
-        int[] shadowSizes={512,2048,8192,8192,8192};
-        float[] shadowDistances={30f,62f,132f,147f,165f};
-        for(int i=0;i<scales.Length;i++)
-        {
-            var preset=ConfigurePipelineAsset(folder+"/Preset"+i+".asset",renderer,i>=2);
-            preset.renderScale=scales[i];
-            preset.msaaSampleCount=i==0?1:i==1?2:4;
-            preset.mainLightShadowmapResolution=shadowSizes[i];
-            preset.shadowCascadeCount=i==0?1:i==1?2:4;
-            preset.shadowDistance=shadowDistances[i];
-            preset.maxAdditionalLightsCount=i==0?2:i==1?4:8;
-            EditorUtility.SetDirty(preset);
-        }
+        ConfigureQualityPreset(0,renderer,.64f,512,30f,1,1,2);
+        ConfigureQualityPreset(1,renderer,.86f,2048,62f,2,2,4);
+
+        var high=ConfigurePipelineAsset(QualityFolder+"/Preset3.asset",renderer,high:true);
+        EditorUtility.CopySerialized(medium,high);
+        high.renderScale=1.22f;
+        high.shadowDistance=147f;
+        EditorUtility.SetDirty(high);
+
+        var ultra=ConfigurePipelineAsset(QualityFolder+"/Preset4.asset",renderer,high:true);
+        EditorUtility.CopySerialized(medium,ultra);
+        ultra.renderScale=1.35f;
+        ultra.shadowDistance=165f;
+        EditorUtility.SetDirty(ultra);
+    }
+
+    static void ConfigureQualityPreset(int index,UniversalRendererData renderer,float scale,
+        int shadowResolution,float shadowDistance,int cascades,int msaa,int additionalLights)
+    {
+        var preset=ConfigurePipelineAsset(QualityFolder+"/Preset"+index+".asset",renderer,high:false);
+        preset.renderScale=scale;
+        preset.mainLightShadowmapResolution=shadowResolution;
+        preset.shadowDistance=shadowDistance;
+        preset.shadowCascadeCount=cascades;
+        preset.msaaSampleCount=msaa;
+        preset.maxAdditionalLightsCount=additionalLights;
+        EditorUtility.SetDirty(preset);
     }
 
     static UniversalRenderPipelineAsset ConfigurePipelineAsset(string path,UniversalRendererData renderer,bool high)
@@ -159,15 +173,12 @@ public static class SaltLineSetup
         list.arraySize=1;
         list.GetArrayElementAtIndex(0).objectReferenceValue=renderer;
         serialized.FindProperty("m_DefaultRendererIndex").intValue=0;
-        if(high)
-        {
-            var localShadows=serialized.FindProperty("m_AdditionalLightShadowsSupported");
-            if(localShadows!=null)localShadows.boolValue=true;
-            var boxReflections=serialized.FindProperty("m_ReflectionProbeBoxProjection");
-            if(boxReflections!=null)boxReflections.boolValue=true;
-        }
+        var localShadows=serialized.FindProperty("m_AdditionalLightShadowsSupported");
+        if(localShadows!=null)localShadows.boolValue=high;
+        var boxReflections=serialized.FindProperty("m_ReflectionProbeBoxProjection");
+        if(boxReflections!=null)boxReflections.boolValue=high;
         serialized.ApplyModifiedPropertiesWithoutUndo();
-        // Preserve v0.2 as Medium and reserve supersampling for High.
+        // This high preset defines the previous Android build's highest quality.
         urp.renderScale=1.0f;
         urp.msaaSampleCount=4;
         urp.mainLightShadowmapResolution=4096;
