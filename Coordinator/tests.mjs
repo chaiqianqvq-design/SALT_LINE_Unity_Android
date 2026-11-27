@@ -28,3 +28,34 @@ test('lobby-only: create, list, join, capacity, start, resume, auth, leave',asyn
   assert.equal((await post('/v1/rooms/'+host.code+'/resume',{token:other.token})).status,404);
  } finally {s.close();await once(s,'close');}
 });
+
+test('room browser reports only host-confirmed players and keeps full rooms visible', async () => {
+ const server=createCoordinator({port:0,host:'127.0.0.1'});
+ await once(server,'listening');
+ const base='http://127.0.0.1:'+server.address().port+'/v1/rooms';
+ const post=async(path,body)=>{
+  const result=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  return result.json();
+ };
+ const list=async(query='')=>(await(await fetch(base+query)).json()).rooms;
+ try{
+  const host=await post('',{map:'dry-channel',capacity:2,name:'夜雨',port:7777,confirmRoster:true});
+  const room='/'+host.code;
+  assert.equal(host.ok,true);
+  const guest=await post(room+'/join',{name:'海风'});
+  const [reserved]=await list('?view=all');
+  assert.deepEqual(reserved,{code:host.code,map:'dry-channel',players:1,capacity:2,phase:'lobby',
+   hostName:'夜雨',full:true,roster:[{name:'夜雨',host:true}]});
+  assert.deepEqual(await list(),[]);
+  await post(room+'/heartbeat',{token:guest.token,connected:[guest.token]});
+  assert.equal((await list('?view=all'))[0].players,1);
+  await post(room+'/heartbeat',{token:host.token,connected:[guest.token]});
+  const [confirmed]=await list('?view=all');
+  assert.equal(confirmed.players,2);
+  assert.deepEqual(confirmed.roster,[{name:'夜雨',host:true},{name:'海风',host:false}]);
+  await post(room+'/leave',{token:guest.token});
+  assert.equal((await list())[0].players,1);
+  await post(room+'/leave',{token:host.token});
+  assert.deepEqual(await list('?view=all'),[]);
+ } finally {server.close();await once(server,'close');}
+});

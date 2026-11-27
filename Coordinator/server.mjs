@@ -4,7 +4,6 @@ import {randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
 
 const ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const GRACE=45_000, HOST_TTL=20_000, MAX_ROOMS=128;
-const rooms=new Map(), ipActions=new Map();
 const capacityValid=n=>Number.isInteger(n)&&n>=2&&n<=8;
 const mapIds=new Set(['junction','tidal','dry-channel']);
 const validMap=m=>mapIds.has(m);
@@ -14,7 +13,7 @@ const cleanName=n=>typeof n==='string'?[...n.trim()].slice(0,18).join('')||'æ¸¸é
 const safeEqual=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
 const json=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(obj));};
 const routeError=(res,status,message)=>json(res,status,{ok:false,error:message});
-function cleanup()
+function cleanup(rooms,ipActions)
 {
   const now=Date.now();
   for(const [id,r] of rooms)
@@ -25,7 +24,7 @@ function cleanup()
   }
   for(const [ip,b] of ipActions)if(now-b.seen>120_000)ipActions.delete(ip);
 }
-function allow(ip)
+function allow(ipActions,ip)
 {
   const now=Date.now(),b=ipActions.get(ip)||{tokens:25,seen:now};
   b.tokens=Math.min(25,b.tokens+(now-b.seen)*.004);b.seen=now;
@@ -48,28 +47,45 @@ function memberFor(room,b)
 }
 export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0.0.0'}={})
 {
+  const rooms=new Map(), ipActions=new Map();
   const server=createServer(async(req,res)=>{
     const ip=String(req.socket.remoteAddress||'').replace(/^::ffff:/,'');
-    if(!allow(ip))return routeError(res,429,'rate limited');
+    if(!allow(ipActions,ip))return routeError(res,429,'rate limited');
     let url;
     try{url=new URL(req.url,'http://localhost');}catch{return routeError(res,400,'bad URL');}
     const path=url.pathname;
     if(req.method==='GET'&&path==='/healthz')return json(res,200,{ok:true,service:'lobby-only',rooms:rooms.size});
     if(req.method==='GET'&&path==='/v1/rooms')
-      return json(res,200,{ok:true,rooms:[...rooms.values()].filter(r=>r.listed&&r.phase==='lobby'&&r.members.size<r.capacity)
-        .map(r=>({code:r.code,map:r.map,players:r.members.size,capacity:r.capacity,phase:r.phase}))});
+    {
+      const includeUnavailable=url.searchParams.get('view')==='all';
+      const published=[...rooms.values()].filter(r=>r.listed &&
+        (includeUnavailable || (r.phase==='lobby' && r.members.size<r.capacity)));
+      return json(res,200,{ok:true,rooms:published.map(r=>{
+        const hostName=r.members.get(r.hostId).name;
+        const result={code:r.code,map:r.map,players:r.members.size,capacity:r.capacity,phase:r.phase,
+          hostName,full:r.members.size>=r.capacity};
+        if(r.confirmRoster)
+        {
+          result.roster=[...r.members.values()].filter(m=>m.confirmed)
+            .map(m=>({name:m.name,host:m.id===r.hostId}));
+          result.players=result.roster.length;
+        }
+        return result;
+      })});
+    }
     if(req.method!=='POST')return routeError(res,404,'not found');
     let b;
     try{b=await payload(req);}catch{return routeError(res,400,'invalid payload');}
+    if(b===null || typeof b!=='object' || Array.isArray(b))return routeError(res,400,'invalid payload');
     if(path==='/v1/rooms')
     {
       if(!capacityValid(b.capacity)||!validMap(b.map))return routeError(res,400,'capacity 2-8 and map required');
       if(!Number.isInteger(b.port)||b.port<1||b.port>65535)return routeError(res,400,'invalid UDP port');
       if(rooms.size>=MAX_ROOMS)return routeError(res,503,'rooms full');
       let id=code();while(rooms.has(id))id=code();
-      const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now()};
+      const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now(),confirmed:true};
       const r={code:id,capacity:b.capacity,map:b.map,hostId:hostMember.id,hostSeen:Date.now(),
-        endpointIp:ip,port:b.port,listed:b.listed!==false,phase:'lobby',members:new Map([[hostMember.id,hostMember]])};
+        endpointIp:ip,port:b.port,listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
       rooms.set(id,r);
       return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port});
     }
@@ -95,8 +111,15 @@ export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0
     }
     if(act==='heartbeat')
     {
-      m.seen=Date.now();if(m.id===r.hostId)r.hostSeen=m.seen;
-      return json(res,200,{ok:true,players:r.members.size,phase:r.phase});
+      m.seen=Date.now();
+      if(m.id===r.hostId)
+      {
+        r.hostSeen=m.seen;
+        if(r.confirmRoster && Array.isArray(b.connected) && b.connected.length<=r.capacity)
+          for(const member of r.members.values())
+            member.confirmed=member.id===r.hostId || b.connected.some(value=>safeEqual(member.token,value));
+      }
+      return json(res,200,{ok:true,players:r.confirmRoster?[...r.members.values()].filter(member=>member.confirmed).length:r.members.size,phase:r.phase});
     }
     if(act==='leave')
     {
@@ -111,7 +134,7 @@ export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0
     }
   });
   server.listen(port,host);
-  const sweep=setInterval(cleanup,5000);sweep.unref();
+  const sweep=setInterval(()=>cleanup(rooms,ipActions),5000);sweep.unref();
   server.on('close',()=>clearInterval(sweep));
   return server;
 }
