@@ -39,7 +39,9 @@ namespace SaltLine
             world.transform.SetParent(transform,false);
             string ground=index==2?"sand":index==1?"concrete":"cobbles";
             float floorTiling=index==2?3.4f:2.25f;
-            Box("Ground",new Vector3(0,-.25f,0),new Vector3(Arena.width,.5f,Arena.depth),ground,.01f,floorTiling);
+            float groundY=index==2?-.32f:-.25f;
+            Box("Ground",new Vector3(0,groundY,0),new Vector3(Arena.width,.5f,Arena.depth),ground,.01f,floorTiling);
+            if(index==2)AddSandSurface(floorTiling);
             for(int i=0;i<Arena.solids.Length;i++)
             {
                 ArenaBlock b=Arena.solids[i];
