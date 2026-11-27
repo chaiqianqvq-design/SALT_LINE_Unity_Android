@@ -58,7 +58,7 @@ namespace SaltLine
         private int frameSampleCount, measuredFps;
         private static readonly int[] FrameRateOptions={30,60,90,120};
         private static readonly string[] SettingsTabs={"画面","操作","声音"};
-        private static readonly string[] QualityPresets={"极低","低","中","高","极高","自定义"};
+        private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
         public bool GameplayOverlay => busy || reconnecting || showPause || showSettings || WaitingForMatch;
         private bool WaitingForMatch => !Practice && NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==0 && roomCode.Length>0;
         private static readonly Color Panel=new Color(.064f,.079f,.098f,.98f);
@@ -674,17 +674,16 @@ namespace SaltLine
             GUILayout.Label("画质",sectionStyle);
             GUILayout.BeginHorizontal();
             for(int i=0;i<QualityPresets.Length;i++)
-                if(GUILayout.Button(QualityPresets[i],i==GameSettings.Quality?selectedStyle:GUI.skin.button) && i!=GameSettings.Quality)
+            {
+                int preset=GameSettings.LowestQuality+i;
+                bool selected=preset==GameSettings.Quality;
+                if(GUILayout.Button(QualityPresets[i],selected?selectedStyle:GUI.skin.button) && !selected)
                 {
-                    GameSettings.Quality=i;
+                    GameSettings.Quality=preset;
                     SyncLighting();
                 }
-            GUILayout.EndHorizontal();
-            if(GameSettings.Quality==GameSettings.CustomQuality)
-            {
-                float scale=Slider("渲染比例",GameSettings.RenderScale,.64f,1.35f);
-                if(!Mathf.Approximately(scale,GameSettings.RenderScale))GameSettings.RenderScale=scale;
             }
+            GUILayout.EndHorizontal();
             GUILayout.Space(15);
             GUILayout.Label("目标帧率",sectionStyle);
             GUILayout.Label($"实测 {measuredFps} FPS    屏幕 {Screen.currentResolution.refreshRateRatio.value:F0} Hz",captionStyle);
