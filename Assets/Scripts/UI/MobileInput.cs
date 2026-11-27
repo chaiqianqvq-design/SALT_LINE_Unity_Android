@@ -9,21 +9,26 @@ namespace SaltLine
         private static bool active;
         private static Vector2 move, look;
         private static bool fire, aimHold, aimToggle, jump, crouch, sprint, reload;
-        private static byte nextEquip;
+        private static byte nextEquip,selectedWeapon;
+        private static bool trigger;
+        static readonly KeyCode[] EquipKeys={KeyCode.Alpha1,KeyCode.Alpha2,KeyCode.Alpha3,
+            KeyCode.Alpha4,KeyCode.Alpha5,KeyCode.Alpha6,KeyCode.Alpha7};
         private static int moveFinger=-1, lookFinger=-1;
         private static Vector2 moveStart, prevLook;
         private static int readFrame=-1;
         public static bool Aiming => GameSettings.AimMode==1?aimHold:GameSettings.AimMode==2?(aimHold||aimToggle):aimToggle;
         public static void Activate() {active=true;moveFinger=lookFinger=-1;readFrame=-1;}
+        public static void Activate(byte weapon){selectedWeapon=weapon;Activate();}
+        public static void ShowWeapon(byte weapon){selectedWeapon=weapon;}
         public static void Deactivate()
         {
-            active=false;fire=aimHold=aimToggle=jump=crouch=sprint=reload=false;
+            active=false;trigger=fire=aimHold=aimToggle=jump=crouch=sprint=reload=false;
             move=look=Vector2.zero;moveFinger=lookFinger=-1;nextEquip=0;
         }
         void Awake() {Instance=this;}
         struct TouchLayout
         {
-            public Rect Safe, Aim, Fire, Jump, Crouch, Reload, Carbine, Awm, Sprint;
+            public Rect Safe, Aim, Fire, Jump, Crouch, Reload, Primary, Sidearm, Knife, Sprint;
             public Vector2 Stick;
             public float StickRadius;
 
@@ -41,8 +46,9 @@ namespace SaltLine
                     Jump=Centered(right-.325f*h,bottom+.32f*h,.116f*h,.116f*h),
                     Crouch=Centered(right-.300f*h,bottom+.155f*h,.112f*h,.112f*h),
                     Reload=Centered(right-.145f*h,bottom+.102f*h,.108f*h,.108f*h),
-                    Carbine=Centered(area.center.x-.112f*h,bottom+.064f*h,.202f*h,.086f*h),
-                    Awm=Centered(area.center.x+.112f*h,bottom+.064f*h,.202f*h,.086f*h),
+                    Primary=Centered(area.center.x-.174f*h,bottom+.064f*h,.154f*h,.086f*h),
+                    Sidearm=Centered(area.center.x,bottom+.064f*h,.154f*h,.086f*h),
+                    Knife=Centered(area.center.x+.174f*h,bottom+.064f*h,.154f*h,.086f*h),
                     Sprint=Centered(left+.31f*h,bottom+.44f*h,.113f*h,.113f*h),
                     Stick=new Vector2(left+.18f*h,bottom+.2f*h),
                     StickRadius=.091f*h,
@@ -75,15 +81,16 @@ namespace SaltLine
                 move=new Vector2(Input.GetAxisRaw("Horizontal"),Input.GetAxisRaw("Vertical"));
                 float s=GameSettings.Mouse*.0031f;
                 look+=new Vector2(Input.GetAxis("Mouse X")*s,-Input.GetAxis("Mouse Y")*s);
+                trigger|=Input.GetMouseButtonDown(0);
                 fire=Input.GetMouseButton(0);
                 aimHold=Input.GetMouseButton(1);
                 if(Input.GetKeyDown(KeyCode.Space)) jump=true;
                 crouch=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.C);
                 sprint=Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
                 if(Input.GetKeyDown(KeyCode.R)) reload=true;
-                if(Input.GetKeyDown(KeyCode.Alpha1)) nextEquip=1;
-                if(Input.GetKeyDown(KeyCode.Alpha2)) nextEquip=2;
-                if(Input.GetKeyDown(KeyCode.Q)) nextEquip=nextEquip==1?(byte)2:(byte)1;
+                for(int i=0;i<EquipKeys.Length;i++)
+                    if(Input.GetKeyDown(EquipKeys[i]))nextEquip=(byte)(i+1);
+                if(Input.GetKeyDown(KeyCode.Q))nextEquip=(byte)((selectedWeapon+1)%Weapons.Count+1);
                 return;
             }
             fire=false;aimHold=false;sprint=false;
@@ -100,12 +107,15 @@ namespace SaltLine
                 }
                 if(touch.phase==TouchPhase.Began)
                 {
-                    if(InCircle(p,controls.Aim)){if(GameSettings.AimMode!=1)aimToggle=!aimToggle;}
+                    if(InCircle(p,controls.Fire))trigger=true;
+                    else if(InCircle(p,controls.Aim)){if(GameSettings.AimMode!=1)aimToggle=!aimToggle;}
                     else if(InCircle(p,controls.Jump))jump=true;
                     else if(InCircle(p,controls.Crouch))crouch=!crouch;
                     else if(InCircle(p,controls.Reload))reload=true;
-                    else if(controls.Carbine.Contains(p))nextEquip=1;
-                    else if(controls.Awm.Contains(p))nextEquip=2;
+                    else if(controls.Primary.Contains(p))nextEquip=(byte)(selectedWeapon<3?(selectedWeapon+1)%3+1:1);
+                    else if(controls.Sidearm.Contains(p))nextEquip=(byte)(Weapons.FirstPistol+1);
+                    else if(controls.Knife.Contains(p))nextEquip=(byte)(selectedWeapon>=Weapons.FirstKnife
+                        ?Weapons.FirstKnife+(selectedWeapon-Weapons.FirstKnife+1)%3+1:Weapons.FirstKnife+1);
                     else if(!InCircle(p,controls.Fire) && !InCircle(p,controls.Sprint)
                         && controls.Safe.Contains(p) && p.y<controls.Safe.yMin+controls.Safe.height*.87f)
                     {
@@ -153,9 +163,10 @@ namespace SaltLine
             if(sprint)flags|=Rulebook.Sprint;
             if(Aiming)flags|=Rulebook.Aim;
             if(fire)flags|=Rulebook.Fire;
+            if(trigger)flags|=Rulebook.Trigger;
             if(reload)flags|=Rulebook.Reload;
             var p=new PlayerInput {sequence=sequence,strafe=move.x,forward=move.y,yaw=yaw,pitch=pitch,flags=flags,equip=nextEquip};
-            jump=false;reload=false;nextEquip=0;
+            jump=false;reload=false;trigger=false;nextEquip=0;
             return p;
         }
         GUIStyle touchStyle;
@@ -206,11 +217,10 @@ namespace SaltLine
             DrawKey(controls.Reload,"换弹",reload,alpha);
             DrawKey(controls.Sprint,"疾跑",sprint,alpha);
 
-            byte selected=0;
-            foreach(var actor in NetworkFpsActor.All)
-                if(actor!=null&&actor.IsOwner){selected=actor.State.weapon;break;}
-            DrawWeapon(controls.Carbine,"DL-24",selected==0,alpha);
-            DrawWeapon(controls.Awm,"AWM",selected==1,alpha);
+            DrawWeapon(controls.Primary,selectedWeapon<3?Weapons.Get(selectedWeapon).Name:"主武器",selectedWeapon<3,alpha);
+            DrawWeapon(controls.Sidearm,"手枪",selectedWeapon==Weapons.FirstPistol,alpha);
+            DrawWeapon(controls.Knife,selectedWeapon>=Weapons.FirstKnife?Weapons.Get(selectedWeapon).Name:"刀具",
+                selectedWeapon>=Weapons.FirstKnife,alpha);
 
             Vector2 origin=moveFinger<0?controls.Stick:moveStart;
             float radius=controls.StickRadius;
@@ -242,8 +252,11 @@ namespace SaltLine
             Tint(new Rect(rect.x,rect.yMax-Mathf.Max(2f,rect.height*.06f),rect.width,Mathf.Max(2f,rect.height*.06f)),
                 Texture2D.whiteTexture,selected?Active:Edge,alpha);
             touchStyle.normal.textColor=selected?Active:Color.white;
+            int size=touchStyle.fontSize;
+            touchStyle.fontSize=Mathf.Min(size,Mathf.RoundToInt(rect.width*.15f));
             GUI.color=new Color(1f,1f,1f,alpha);
             GUI.Label(rect,label,touchStyle);
+            touchStyle.fontSize=size;
         }
 
         static void Tint(Rect rect,Texture texture,Color color,float alpha)
