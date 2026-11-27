@@ -47,7 +47,7 @@ namespace SaltLine
         public float ReticleSpread { get; private set; }
         public float HitMarkerUntil { get; private set; }
         public bool HeadHit { get; private set; }
-        private bool viewReady;
+        private bool viewReady,wasAliveForInput;
         private float eyeHeight, stridePhase, weaponMotion, recoil, wallRetraction, remoteShotUntil;
 
         private sealed class ViewWeapon
@@ -158,7 +158,7 @@ namespace SaltLine
         }
         public override void OnNetworkDespawn()
         {
-            if(IsServer && State.hp>0)RejoinState.Save(OwnerClientId,State);
+            if(IsServer && (State.hp>0 || State.respawnAt>0))RejoinState.Save(OwnerClientId,State);
             all.Remove(this);
             if(IsOwner)
             {
@@ -173,8 +173,12 @@ namespace SaltLine
             if(IsOwner)
             {
                 if(viewCam==null) return;
+                PlayerState current=IsServer?State:predicted;
+                bool alive=current.hp>0;
+                if(alive && !wasAliveForInput)MobileInput.Activate(current.primary);
+                wasAliveForInput=alive;
                 Vector2 look=MobileInput.GetLook();
-                bool aim=MobileInput.Aiming && !Weapons.Get((IsServer?State:predicted).weapon).Melee;
+                bool aim=alive && MobileInput.Aiming && !Weapons.Get(current.weapon).Melee;
                 float baseFov=GameSettings.FieldOfView;
                 float visibleScale=Mathf.Tan(viewCam.fieldOfView*.5f*Mathf.Deg2Rad)/
                     Mathf.Tan(baseFov*.5f*Mathf.Deg2Rad);
@@ -182,7 +186,7 @@ namespace SaltLine
                     Mathf.SmoothStep(0f,1f,sightBlend));
                 localYaw=Mathf.Repeat(localYaw+look.x*factor+Mathf.PI,2*Mathf.PI)-Mathf.PI;
                 localPitch=Mathf.Clamp(localPitch+look.y*factor,-1.49f,1.49f);
-                UpdateLocalPresentation(IsServer?State:predicted,aim,look);
+                UpdateLocalPresentation(current,aim,look);
             }
             else
             {
@@ -562,7 +566,7 @@ namespace SaltLine
         {
             if(!IsSpawned || WorldFactory.Instance==null || WorldFactory.Instance.Arena==null) return;
             bool active=NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==1;
-            if(IsOwner && active)
+            if(IsOwner && active && (IsServer?State:predicted).hp>0)
             {
                 PlayerInput input=MobileInput.GetMovement(++nextSequence,localYaw,Mathf.Clamp(localPitch-viewLift*Mathf.Deg2Rad,-1.49f,1.49f));
                 if(!input.IsValid()) return;
@@ -639,7 +643,8 @@ namespace SaltLine
             if(snapshot.ack==0 && nextSequence>0 && viewReady && predicted.hp>0) return;
             pending.RemoveAll(p=>p.sequence<=snapshot.ack);
             PlayerState replay=snapshot;
-            foreach(var input in pending) Movement.Step(ref replay,input,WorldFactory.Instance.Arena);
+            if(replay.hp>0)
+                foreach(var input in pending) Movement.Step(ref replay,input,WorldFactory.Instance.Arena);
             predicted=replay;
         }
         private void ProcessWeapon(PlayerInput input,int tick,float speed)
@@ -770,7 +775,7 @@ namespace SaltLine
             p.hp=(byte)Mathf.Max(0,p.hp-amount);
             if(p.hp==0)
             {
-                p.deaths++;p.respawnAt=tick+Rulebook.TickRate*3;p.reloadUntil=0;
+                p.deaths++;p.respawnAt=tick+Rulebook.TickRate*5;p.reloadUntil=0;
                 PlayerState a=attacker.State;a.kills++;attacker.State=a;
                 NetworkRound.Instance?.CheckWinner(attacker);
             }
@@ -828,6 +833,30 @@ namespace SaltLine
                 CombatAudio.Play(CombatAudio.Cue.Shot,muzzle,IsOwner,weapon);
             }
         }
+        public void ChooseRespawnPrimary(byte primary)
+        {
+            if(!IsSpawned || !IsOwner || State.hp!=0 || State.respawnAt<=0 ||
+                !Weapons.IsPrimary(primary))return;
+            if(IsServer)ApplyRespawnPrimary(primary);
+            else SelectRespawnPrimaryRpc(primary);
+        }
+
+        [Rpc(SendTo.Server)]
+        private void SelectRespawnPrimaryRpc(byte primary,RpcParams rpcParams=default)
+        {
+            if(rpcParams.Receive.SenderClientId==OwnerClientId)ApplyRespawnPrimary(primary);
+        }
+
+        void ApplyRespawnPrimary(byte primary)
+        {
+            var round=NetworkRound.Instance;
+            if(!Weapons.IsPrimary(primary) || round==null || round.Phase.Value!=1 ||
+                State.hp!=0 || State.respawnAt<=round.Tick.Value)return;
+            PlayerState selection=State;
+            selection.primary=primary;
+            State=selection;
+        }
+
         void Respawn()
         {
             PlayerState s=State;

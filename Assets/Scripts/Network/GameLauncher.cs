@@ -33,12 +33,14 @@ namespace SaltLine
     // Service only manages room discovery/session tokens. Gameplay always runs on the host's Android/PC client.
     public sealed partial class GameLauncher : MonoBehaviour
     {
-        public const int NetworkProtocol=5;
+        public const int NetworkProtocol=6;
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
         private const string CoordinatorUrl="https://156.254.6.107/gameapi";
         public ushort GamePort=7777;
-        private string nameText="游骑兵",codeText="";
+        const string PlayerNameKey="lobbyPlayerNameV2";
+        private string nameText="",codeText="";
+        private string PlayerName => string.IsNullOrWhiteSpace(nameText)?"玩家":nameText.Trim();
         private string status="";
         private string roomCode="",roomToken="",hostAddress="";
         private string loadingStage="正在准备地图";
@@ -66,7 +68,12 @@ namespace SaltLine
         private static readonly string[] PressModes={"点击","长按","混合"};
         private static readonly string[] GyroModes={"关闭","开镜时","始终开启"};
         private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
-        public bool GameplayOverlay => busy || reconnecting || showPause || showSettings || WaitingForMatch;
+        public bool GameplayOverlay => busy || reconnecting || showPause || showSettings ||
+            WaitingForMatch || (manager!=null && manager.IsListening && CanChooseRespawnPrimary(FindLocal()));
+
+        static bool CanChooseRespawnPrimary(NetworkFpsActor local) =>
+            local!=null && local.State.hp==0 && local.State.respawnAt>0 &&
+            NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==1;
         private bool WaitingForMatch => !Practice && NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==0 && roomCode.Length>0;
         private static readonly Color Panel=new Color(.064f,.079f,.098f,.98f);
         private static readonly Color Card=new Color(.103f,.126f,.151f,1f);
@@ -95,7 +102,8 @@ namespace SaltLine
             manager.NetworkConfig.ConnectionApproval=true;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
-            nameText=PlayerPrefs.GetString("lobbyPlayerName",nameText);
+            string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
+            nameText=PlayerPrefs.GetString(PlayerNameKey,previousName=="游骑兵"?"":previousName);
             yield return CaptureMapPreviews();
             WorldFactory.Instance.Build(mapIndex);
             busy=false;
@@ -237,7 +245,7 @@ namespace SaltLine
                 NetworkRound.Instance?.StartMatch();busy=false;status="单人训练";yield break;
             }
             bool registered=false;
-            var req=new RoomRequest{name=nameText,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed,protocol=NetworkProtocol};
+            var req=new RoomRequest{name=PlayerName,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed,protocol=NetworkProtocol};
             yield return Post("/v1/rooms",req,reply=>{
                 if(reply==null||!reply.ok) return;
                 registered=true;
@@ -272,7 +280,7 @@ namespace SaltLine
         IEnumerator JoinRoutine(string code)
         {
             RoomReply found=null;
-            yield return Post($"/v1/rooms/{code}/join",new TokenRequest{name=nameText,protocol=NetworkProtocol},reply=>found=reply);
+            yield return Post($"/v1/rooms/{code}/join",new TokenRequest{name=PlayerName,protocol=NetworkProtocol},reply=>found=reply);
             if(found==null||!found.ok)
             {
                 busy=false;
@@ -614,7 +622,28 @@ namespace SaltLine
             }
             if(local.ScopedView && local.State.hp>0)DrawScope(viewport,aimPoint);
             DrawCombatHud(w,h,local,aimPoint);
+            if(CanChooseRespawnPrimary(local))DrawRespawnLoadout(w,h,local);
             if(GUI.Button(new Rect(w-109,17,91,46),"菜单"))TogglePause();
+        }
+
+        void DrawRespawnLoadout(float w,float h,NetworkFpsActor local)
+        {
+            const float height=186f;
+            float width=Mathf.Min(w-48f,586f);
+            var panel=new Rect((w-width)*.5f,(h-height)*.5f,width,height);
+            PanelFrame(panel,Panel,Edge);
+            var state=local.State;
+            float seconds=Mathf.Max(0f,(state.respawnAt-state.tick)/(float)Rulebook.TickRate);
+            GUI.Label(new Rect(panel.x+22,panel.y+17,width-44,37),"复活配装",sectionStyle);
+            GUI.Label(new Rect(panel.x+22,panel.y+60,width-44,29),
+                $"选择下一次复活的主武器    {seconds:0.0} 秒",captionStyle);
+            float buttonWidth=(width-56f)/3f;
+            for(byte i=0;i<Weapons.FirstPistol;i++)
+            {
+                var button=new Rect(panel.x+22+i*(buttonWidth+6),panel.y+108,buttonWidth,49);
+                if(GUI.Button(button,Weapons.Get(i).Name,i==state.primary?selectedStyle:quietStyle))
+                    local.ChooseRespawnPrimary(i);
+            }
         }
 
         void DrawCombatHud(float w,float h,NetworkFpsActor local,Vector2 aimPoint)
