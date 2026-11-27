@@ -70,6 +70,8 @@ public static class SaltLineSetup
         var transport=managerGo.AddComponent<UnityTransport>();
         var manager=managerGo.AddComponent<NetworkManager>();
         manager.NetworkConfig.NetworkTransport=transport;
+        // Older clients do not have the third arena or the swept movement rules.
+        manager.NetworkConfig.ProtocolVersion=2;
         manager.NetworkConfig.PlayerPrefab=player;
         manager.NetworkConfig.TickRate=Rulebook.TickRate;
         manager.NetworkConfig.EnableSceneManagement=true;
@@ -197,9 +199,9 @@ public static class SaltLineSetup
             }
             mat.SetFloat("_BumpScale",1.05f);
             mat.SetFloat("_OcclusionStrength",1f);
-            mat.SetFloat("_Parallax",style=="brick"?.014f:.009f);
+            mat.SetFloat("_Parallax",style=="brick"?.014f:style=="sand"?.006f:.009f);
             mat.SetFloat("_Metallic",style=="steel"?.95f:0f);
-            float smoothness=style=="hazard"?.48f:style=="concrete"?.67f:style=="brick"?.75f:1f;
+            float smoothness=style=="hazard"?.48f:style=="concrete"?.67f:style=="brick"?.75f:style=="sand"?.23f:1f;
             mat.SetFloat("_Smoothness",smoothness);
             mat.enableInstancing=true;
             EditorUtility.SetDirty(mat);
