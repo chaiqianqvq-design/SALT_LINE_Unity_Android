@@ -16,6 +16,8 @@ namespace SaltLine
         void Awake() { Instance=this; }
         public override void OnNetworkSpawn()
         {
+            if(IsServer && WorldFactory.Instance!=null && WorldFactory.Instance.Index>=0)
+                ArenaIndex.Value=WorldFactory.Instance.Index;
             ArenaIndex.OnValueChanged += MapChanged;
             MapChanged(-1,ArenaIndex.Value);
         }

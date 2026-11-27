@@ -45,7 +45,6 @@ namespace SaltLine
         private GUISkin menuSkin;
         private GUIStyle titleStyle, sectionStyle, primaryStyle, selectedStyle, captionStyle;
         private readonly List<Texture2D> uiTextures=new List<Texture2D>();
-        private Light sun;
         private Volume highGrade;
         private float frameSampleSeconds;
         private int frameSampleCount, measuredFps;
@@ -71,7 +70,6 @@ namespace SaltLine
                 yardCameraPosition=menuCamera.transform.position;
                 yardCameraRotation=menuCamera.transform.rotation;
             }
-            sun=GameObject.Find("Sun")?.GetComponent<Light>();
             highGrade=GameObject.Find("High_ColorGrading")?.GetComponent<Volume>();
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
@@ -161,7 +159,7 @@ namespace SaltLine
             {
                 NetworkRound.Instance?.StartMatch();busy=false;status="单人训练";yield break;
             }
-            var req=new RoomRequest{name=nameText,map=mapIndex==1?"tidal":"junction",capacity=capacity,port=GamePort,listed=listed};
+            var req=new RoomRequest{name=nameText,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed};
             yield return Post("/v1/rooms",req,reply=>{
                 if(reply==null||!reply.ok) {status="发布房间失败: "+(reply?.error??"无法连接协调服务");return;}
                 roomCode=reply.code;roomToken=reply.token;
@@ -182,10 +180,17 @@ namespace SaltLine
             yield return Post($"/v1/rooms/{code}/join",new TokenRequest{name=nameText},reply=>found=reply);
             busy=false;
             if(found==null||!found.ok){status="加入失败: "+(found?.error??"无响应");yield break;}
+            int joinedMap=Arenas.IndexOf(found.map);
+            if(joinedMap<0)
+            {
+                status="此房间的地图需要更新游戏版本";
+                yield break;
+            }
             roomCode=found.code;roomToken=found.token;hostAddress=found.hostIp;
             GamePort=(ushort)found.port;
             shouldReconnect=true;
-            WorldFactory.Instance.Build(found.map=="tidal"?1:0);
+            mapIndex=joinedMap;
+            WorldFactory.Instance.Build(mapIndex);
             ConfigureClient(hostAddress,GamePort);
             manager.NetworkConfig.ConnectionData=Encoding.UTF8.GetBytes(roomToken);
             if(!manager.StartClient()){status="网络连接启动失败";yield break;}
@@ -259,10 +264,6 @@ namespace SaltLine
             lightingHigh=GameSettings.HighQuality;
             if(highGrade!=null)highGrade.weight=lightingHigh?1f:0f;
             WorldFactory.Instance?.ApplyLighting(lightingHigh);
-            if(sun==null)return;
-            sun.intensity=lightingHigh?2.40f:1.7f;
-            sun.shadowStrength=lightingHigh?1f:.92f;
-            sun.color=lightingHigh?new Color(1f,.88f,.70f):new Color(1f,.91f,.78f);
         }
 
         void Update()
@@ -308,6 +309,11 @@ namespace SaltLine
             {
                 menuCamera.transform.position=new Vector3(-10.5f,1.66f,-11.8f);
                 menuCamera.transform.LookAt(new Vector3(-5.5f,2.55f,2.6f));
+            }
+            else if(shownMap==2)
+            {
+                menuCamera.transform.position=new Vector3(9.2f,1.69f,-19.4f);
+                menuCamera.transform.LookAt(new Vector3(7.6f,2.8f,3.4f));
             }
             else menuCamera.transform.SetPositionAndRotation(yardCameraPosition,yardCameraRotation);
         }
@@ -439,8 +445,7 @@ namespace SaltLine
             GUILayout.Space(18);
             lobbyScroll=GUILayout.BeginScrollView(lobbyScroll);
             GUILayout.BeginHorizontal();
-            MapButton("铸轨街区",0);
-            MapButton("潮汐泵厅",1);
+            for(int i=0;i<Arenas.Count;i++)MapButton(Arenas.Name(i),i);
             GUILayout.EndHorizontal();
             GUILayout.Space(8);
             GUILayout.BeginHorizontal();
@@ -469,7 +474,7 @@ namespace SaltLine
                 foreach(var room in rooms)
                 {
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label($"{room.code}  ·  {(room.map=="tidal"?"潮汐泵厅":"铸轨街区")}  ·  {room.players}/{room.capacity}");
+                    GUILayout.Label($"{room.code}  ·  {(Arenas.IndexOf(room.map)>=0?Arenas.Name(Arenas.IndexOf(room.map)):room.map)}  ·  {room.players}/{room.capacity}");
                     if(GUILayout.Button("加入",GUILayout.Width(82)))JoinRoom(room.code);
                     GUILayout.EndHorizontal();
                 }
