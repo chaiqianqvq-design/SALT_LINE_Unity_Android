@@ -13,18 +13,23 @@ namespace SaltLine
         static Material GetTracer()
         {
             if(tracer!=null)return tracer;
-            Shader s=Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
-            tracer=new Material(s){name="SaltLine_Tracer_Emissive"};
+            tracer=LoadMaterial("Tracer","SaltLine_Tracer_Emissive");
             if(tracer.HasProperty("_BaseColor"))tracer.SetColor("_BaseColor",new Color(3.4f,1.7f,.35f,1));
             return tracer;
         }
         static Material GetSpark()
         {
             if(spark!=null)return spark;
-            Shader s=Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Particles/Standard Unlit");
-            spark=new Material(s){name="SaltLine_ImpactSparks"};
+            spark=LoadMaterial("ImpactSparks","SaltLine_ImpactSparks");
             if(spark.HasProperty("_BaseColor"))spark.SetColor("_BaseColor",new Color(2.1f,1.15f,.25f,1));
             return spark;
+        }
+        static Material LoadMaterial(string assetName,string instanceName)
+        {
+            var material=Resources.Load<Material>("RuntimeMaterials/"+assetName);
+            if(material==null)
+                throw new System.InvalidOperationException("Missing generated SaltLine effect material: "+assetName);
+            return new Material(material){name=instanceName};
         }
         public static void Spawn(Vector3 origin,Vector3 impact)
         {
