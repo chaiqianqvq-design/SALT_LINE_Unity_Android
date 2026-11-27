@@ -15,7 +15,7 @@ namespace SaltLine
         private string search = "", selectedRoomCode = "", roomsError = "";
         private int mapFilter = -1;
         private int confirmedPlayers;
-        private bool creatingRoom, codeEntry, lobbyConnection, roomsLoading, hideFull, showHudEditor;
+        private bool creatingRoom, codeEntry, choosingLoadout, roomsLoading, hideFull, showHudEditor;
         private float refreshAt;
         private string probingRoom="";
         private readonly Dictionary<string,(int ms,float until)> roomLatency=new Dictionary<string,(int,float)>();
@@ -121,23 +121,29 @@ namespace SaltLine
                 return;
             }
 
-            DrawNav(new Rect(164, 12, 104, 56), "开始", !settings && !showOnline, () =>
+            DrawNav(new Rect(164, 12, 104, 56), "开始", !settings && !showOnline && !choosingLoadout, () =>
             {
                 if (settings) CloseSettings();
-                showOnline = creatingRoom = codeEntry = lobbyConnection = false;
+                showOnline = creatingRoom = codeEntry = choosingLoadout = false;
             });
-            DrawNav(new Rect(276, 12, 128, 56), "联机大厅", !settings && showOnline, () =>
+            DrawNav(new Rect(276, 12, 128, 56), "联机大厅", !settings && showOnline && !choosingLoadout, () =>
             {
                 if (settings) CloseSettings();
                 showOnline = true;
-                creatingRoom = codeEntry = lobbyConnection = false;
+                creatingRoom = codeEntry = choosingLoadout = false;
                 StartCoroutine(GetRooms());
             });
-            DrawNav(new Rect(412, 12, 104, 56), "设置", settings, () =>
+            DrawNav(new Rect(412,12,104,56),"配装",!settings && choosingLoadout,() =>
+            {
+                if(settings)CloseSettings();
+                creatingRoom=codeEntry=false;
+                choosingLoadout=true;
+            });
+            DrawNav(new Rect(524,12,104,56), "设置", settings, () =>
             {
                 if (!settings) OpenSettings();
             });
-            if (width > 800)
+            if (width > 900)
                 GUI.Label(new Rect(width - 250, 25, 224, 30), nameText, rightValueStyle);
         }
 
@@ -153,7 +159,8 @@ namespace SaltLine
             {
                 FrontendBackdrop(w, h);
                 DrawHeader(w);
-                if (creatingRoom || codeEntry || lobbyConnection) DrawRoomDialog(w, h);
+                if(choosingLoadout)DrawLoadout(w,h);
+                else if (creatingRoom || codeEntry) DrawRoomDialog(w, h);
                 else DrawRoomBrowser(w, h);
                 return;
             }
@@ -161,6 +168,7 @@ namespace SaltLine
             var scrim = new Rect(0, 0, w, h);
             if (Event.current.type == EventType.Repaint) GUI.DrawTexture(scrim, imageShade);
             DrawHeader(w);
+            if(choosingLoadout){DrawLoadout(w,h);return;}
             float panelW = Mathf.Min(w - 48, 484);
             var panel = new Rect(24, h - 276, panelW, 250);
             PanelFrame(panel, Panel, Edge);
@@ -173,6 +181,24 @@ namespace SaltLine
                     Arenas.Name(i), i == mapIndex ? selectedStyle : quietStyle) && i != mapIndex)
                     SelectTrainingMap(i);
             if (GUI.Button(new Rect(47, panel.y + 160, panelW - 46, 56), "开始训练", primaryStyle)) StartTraining();
+        }
+
+        void DrawLoadout(float w,float h)
+        {
+            float width=Mathf.Min(w-48f,600f);
+            var panel=new Rect((w-width)*.5f,(h-234f)*.5f,width,234f);
+            PanelFrame(panel,Panel,Edge);
+            GUI.Label(new Rect(panel.x+22,panel.y+16,width-44,38),"选择主武器",sectionStyle);
+            float itemWidth=(width-56f)/3f;
+            for(byte id=0;id<Weapons.FirstPistol;id++)
+            {
+                var button=new Rect(panel.x+22+id*(itemWidth+6),panel.y+75,itemWidth,50);
+                if(GUI.Button(button,Weapons.Get(id).Name,id==GameSettings.PrimaryWeapon?selectedStyle:quietStyle))
+                    GameSettings.PrimaryWeapon=id;
+            }
+            GUI.Label(new Rect(panel.x+22,panel.y+139,width-44,27),"副武器  沙漠之鹰    近战  蝴蝶刀",captionStyle);
+            if(GUI.Button(new Rect(panel.xMax-124,panel.yMax-53,102,40),"完成",primaryStyle))
+                choosingLoadout=false;
         }
 
         void DrawRoomBrowser(float w, float h)
@@ -242,12 +268,11 @@ namespace SaltLine
                 (!roomLatency.TryGetValue(selected.code,out var sample) || Time.unscaledTime>=sample.until))
             {
                 probingRoom=selected.code;
-                StartCoroutine(ProbeRoom(selected.code,CoordinatorUrl));
+                StartCoroutine(ProbeRoom(selected.code));
             }
 
             string notice = status.Length > 0 ? status : roomsError;
-            GUI.Label(new Rect(left.x, left.yMax - 34, left.width - 174, 33), notice, captionStyle);
-            if (GUI.Button(new Rect(left.xMax - 168, left.yMax - 39, 81, 39), "连接设置", quietStyle)) lobbyConnection = true;
+            GUI.Label(new Rect(left.x, left.yMax - 34, left.width - 92, 33), notice, captionStyle);
             if (GUI.Button(new Rect(left.xMax - 81, left.yMax - 39, 81, 39), "房间码", quietStyle)) codeEntry = true;
             DrawRoomDetail(right, selected);
         }
@@ -337,7 +362,7 @@ namespace SaltLine
             return probingRoom==code?"检测中":"—";
         }
 
-        IEnumerator ProbeRoom(string code,string coordinator)
+        IEnumerator ProbeRoom(string code)
         {
             RoomReply reply=null;
             yield return Post($"/v1/rooms/{code}/probe",new TokenRequest{protocol=NetworkProtocol},r=>reply=r);
@@ -348,11 +373,8 @@ namespace SaltLine
                 while(!sample.IsCompleted)yield return null;
                 if(sample.Status==System.Threading.Tasks.TaskStatus.RanToCompletion)ping=sample.Result;
             }
-            if(coordinator==CoordinatorUrl)
-            {
-                if(roomLatency.Count>=128)roomLatency.Clear();
-                roomLatency[code]=(ping,Time.unscaledTime+(ping<0?18f:10f));
-            }
+            if(roomLatency.Count>=128)roomLatency.Clear();
+            roomLatency[code]=(ping,Time.unscaledTime+(ping<0?18f:10f));
             probingRoom="";
         }
 
@@ -369,30 +391,10 @@ namespace SaltLine
             PanelFrame(rect, Panel, Edge);
             Fill(new Rect(rect.x, rect.y, width, 2), Accent);
             float x = rect.x + 22, y = rect.y + 16, inner = width - 44;
-            string title = creatingRoom ? "创建房间" : codeEntry ? "通过房间码加入" : "连接设置";
+            string title = creatingRoom ? "创建房间" : "通过房间码加入";
             GUI.Label(new Rect(x, y + 4, inner - 110, 38), title, sectionStyle);
             if (GUI.Button(new Rect(rect.xMax - 109, y, 87, 44), "返回", quietStyle))
-                creatingRoom = codeEntry = lobbyConnection = false;
-            if (lobbyConnection)
-            {
-                GUI.Label(new Rect(x, y + 62, inner, 25), "大厅服务地址", captionStyle);
-                CoordinatorUrl = GUI.TextField(new Rect(x, y + 89, inner, 43), CoordinatorUrl, 300);
-                if (GUI.Button(new Rect(x, rect.yMax - 76, inner, 52), "保存并刷新", primaryStyle))
-                {
-                    CoordinatorUrl = CoordinatorUrl.Trim();
-                    rooms = Array.Empty<RoomRecord>();
-                    roomLatency.Clear();
-                    selectedRoomCode = "";
-                    lobbyScroll = Vector2.zero;
-                    PlayerPrefs.SetString("lobbyCoordinatorUrl", CoordinatorUrl);
-                    PlayerPrefs.Save();
-                    lobbyConnection = false;
-                    refreshAt = 0;
-                    StartCoroutine(GetRooms());
-                }
-                return;
-            }
-
+                creatingRoom = codeEntry = choosingLoadout = false;
             GUI.Label(new Rect(x, y + 62, inner, 25), "玩家代号", captionStyle);
             nameText = GUI.TextField(new Rect(x, y + 90, inner, 42), nameText, 18);
             if (codeEntry)

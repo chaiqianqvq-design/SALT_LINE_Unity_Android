@@ -47,6 +47,16 @@ namespace SaltLine
         public static float MusicVolume { get => PlayerPrefs.GetFloat("musicVolume",.52f); set => PlayerPrefs.SetFloat("musicVolume",Mathf.Clamp01(value)); }
         public static bool AutoSprint { get => PlayerPrefs.GetInt("sprint",1)==1; set => PlayerPrefs.SetInt("sprint",value?1:0); }
         public static bool InvertTouch { get => PlayerPrefs.GetInt("invert",0)==1; set => PlayerPrefs.SetInt("invert",value?1:0); }
+        public static byte PrimaryWeapon
+        {
+            get => (byte)Mathf.Clamp(PlayerPrefs.GetInt("primaryWeapon",0),0,Weapons.FirstPistol-1);
+            set
+            {
+                if(!Weapons.IsPrimary(value))return;
+                PlayerPrefs.SetInt("primaryWeapon",value);
+                PlayerPrefs.Save();
+            }
+        }
         public static int CrouchMode { get => Mathf.Clamp(PlayerPrefs.GetInt("crouchMode",0),0,2); set => PlayerPrefs.SetInt("crouchMode",Mathf.Clamp(value,0,2)); }
         public static int AimMode { get => Mathf.Clamp(PlayerPrefs.GetInt("aimMode",1),0,2); set => PlayerPrefs.SetInt("aimMode",Mathf.Clamp(value,0,2)); }
         public static IReadOnlyList<int> FrameRateOptions { get; } =
