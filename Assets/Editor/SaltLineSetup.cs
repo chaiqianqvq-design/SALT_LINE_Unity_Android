@@ -108,6 +108,7 @@ public static class SaltLineSetup
         var urp=ConfigurePipelineAsset(UrpPath,renderer,high:false);
         var highUrp=ConfigurePipelineAsset(HighUrpPath,renderer,high:true);
         SetupSsaoFeature(renderer);
+        SetupQualityPresets(renderer);
         GraphicsSettings.defaultRenderPipeline=urp;
         int activeQuality=QualitySettings.GetQualityLevel();
         int highest=QualitySettings.names.Length-1;
@@ -123,6 +124,27 @@ public static class SaltLineSetup
         }
         QualitySettings.SetQualityLevel(activeQuality,false);
     }
+    static void SetupQualityPresets(UniversalRendererData renderer)
+    {
+        const string folder="Assets/Resources/Quality";
+        Directory.CreateDirectory(folder);
+        AssetDatabase.Refresh();
+        float[] scales={.64f,.86f,1.15f,1.22f,1.35f};
+        int[] shadowSizes={512,2048,8192,8192,8192};
+        float[] shadowDistances={30f,62f,132f,147f,165f};
+        for(int i=0;i<scales.Length;i++)
+        {
+            var preset=ConfigurePipelineAsset(folder+"/Preset"+i+".asset",renderer,i>=2);
+            preset.renderScale=scales[i];
+            preset.msaaSampleCount=i==0?1:i==1?2:4;
+            preset.mainLightShadowmapResolution=shadowSizes[i];
+            preset.shadowCascadeCount=i==0?1:i==1?2:4;
+            preset.shadowDistance=shadowDistances[i];
+            preset.maxAdditionalLightsCount=i==0?2:i==1?4:8;
+            EditorUtility.SetDirty(preset);
+        }
+    }
+
     static UniversalRenderPipelineAsset ConfigurePipelineAsset(string path,UniversalRendererData renderer,bool high)
     {
         var urp=AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(path);
