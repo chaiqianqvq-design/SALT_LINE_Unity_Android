@@ -8,13 +8,14 @@ namespace SaltLine
     // All additions here are render-only; authoritative AABBs/spawns come only from the source map JSON.
     // v0.2 High Fidelity: real metre-scale PBR tiling, bevelled silhouettes, steel edge protection,
     // hazard paint, gantry/pipes, warm practicals and local reflection capture.
-    public sealed class WorldFactory : MonoBehaviour
+    public sealed partial class WorldFactory : MonoBehaviour
     {
         public static WorldFactory Instance { get; private set; }
         public ArenaSpec Arena { get; private set; }
         public int Index { get; private set; } = -1;
         GameObject world;
         readonly Light[] practicals=new Light[8];
+        readonly List<Mesh> mapMeshes=new List<Mesh>();
         ReflectionProbe localReflection;
         readonly Dictionary<string,Material> materials=new Dictionary<string,Material>();
         void Awake() { Instance=this; }
@@ -25,15 +26,26 @@ namespace SaltLine
             {
                 world.SetActive(false);
                 Destroy(world);
+                ReleaseMapMeshes();
             }
             Arena=Arenas.Load(index);Index=index;
             world=new GameObject("World_"+Arena.id+"_HighFidelity");
             world.transform.SetParent(transform,false);
-            Box("Ground",new Vector3(0,-.25f,0),new Vector3(Arena.width,.5f,Arena.depth),"cobbles",.01f);
+            Box("Ground",new Vector3(0,-.25f,0),new Vector3(Arena.width,.5f,Arena.depth),index==1?"concrete":"cobbles",.01f);
             for(int i=0;i<Arena.solids.Length;i++)
             {
                 ArenaBlock b=Arena.solids[i];
                 string style=MaterialStyle(b.style);
+                if(index==1 && IsTidalWindowWall(b))
+                {
+                    AddTidalWindowWall(b);
+                    continue;
+                }
+                if(index==1 && b.style=="turbine")
+                {
+                    AddTidalPumpAssembly(b);
+                    continue;
+                }
                 Box("SourceSolid_"+i,new Vector3(b.x,b.h*.5f,b.z),new Vector3(b.w,b.h,b.d),style,.065f);
                 AddArchitecturalDetails(i,b,style);
             }
@@ -43,7 +55,9 @@ namespace SaltLine
                 Box("Overhead_"+i,new Vector3(b.x,(b.bottom+b.h)*.5f,b.z),
                     new Vector3(b.w,b.h-b.bottom,b.d),"steel",.045f);
                 AddOverheadDetails(b);
+                if(index==1)AddTidalCatwalkRails(b);
             }
+            if(index==1)AddTidalInterior();
             DecorativeProps(index);
             AddDrainageAndRoadMarkings(index);
             AddPracticalLighting();
@@ -55,7 +69,7 @@ namespace SaltLine
             RenderSettings.fog=true;
             RenderSettings.fogMode=FogMode.ExponentialSquared;
             RenderSettings.fogColor=index==1 ? new Color(.24f,.33f,.41f) : new Color(.32f,.37f,.43f);
-            RenderSettings.fogDensity=.0065f;
+            RenderSettings.fogDensity=index==1?.0035f:.0065f;
             ApplyLighting(GameSettings.HighQuality);
         }
         string MaterialStyle(string source)
@@ -77,12 +91,23 @@ namespace SaltLine
             g.transform.localPosition=position;
             var mf=g.AddComponent<MeshFilter>();
             mf.sharedMesh=QualityBlockMesh.Build(dimensions,bevel);
+            mapMeshes.Add(mf.sharedMesh);
             var renderer=g.AddComponent<MeshRenderer>();
             renderer.sharedMaterial=GetMaterial(style);
             renderer.shadowCastingMode=ShadowCastingMode.On;
             renderer.receiveShadows=true;
             // Deliberately NO Collider: keep source AABB collision/LOS exactly as authored.
             return g;
+        }
+        void OnDestroy()
+        {
+            if(Instance==this)Instance=null;
+            ReleaseMapMeshes();
+        }
+        void ReleaseMapMeshes()
+        {
+            foreach(var mesh in mapMeshes)Destroy(mesh);
+            mapMeshes.Clear();
         }
         Material GetMaterial(string style)
         {
@@ -209,6 +234,9 @@ namespace SaltLine
 
         public void ApplyLighting(bool high)
         {
+            var sun=RenderSettings.sun;
+            if(sun!=null)
+                sun.transform.rotation=Index==1 ? Quaternion.Euler(21f,-69f,0) : Quaternion.Euler(52f,-34f,0);
             for(int i=0;i<practicals.Length;i++)
             {
                 var lamp=practicals[i];
@@ -258,7 +286,6 @@ namespace SaltLine
         {
             if(index==1)
             {
-                Place("pump-module",new Vector3(0,0,0),Vector3.one,0);
                 Place("surge-gate",new Vector3(-16.15f,0,25.15f),Vector3.one,0);
                 Place("surge-gate",new Vector3(10.35f,0,-25.15f),Vector3.one,180);
                 Place("exchanger",new Vector3(11.5f,0,-7.8f),Vector3.one,90);
