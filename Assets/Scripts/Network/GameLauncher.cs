@@ -13,7 +13,7 @@ namespace SaltLine
     [Serializable] public class RoomReply
     {
         public bool ok;
-        public string error,code,token,map,hostIp,phase;
+        public string error,code,token,map,hostIp,phase,challenge;
         public int port,capacity,players;
     }
     [Serializable] public class RoomRecord
@@ -28,7 +28,7 @@ namespace SaltLine
     [Serializable] public class RoomRequest { public string name,map;public int capacity,port,protocol;public bool listed=true,confirmRoster=true; }
     [Serializable] public class TokenRequest {public string name,token;public int protocol;}
     [Serializable] public class ApproveMemberRequest {public string token,member;}
-    [Serializable] public class HostHeartbeat {public string token;public string[] connected;}
+    [Serializable] public class HostHeartbeat {public string token;public string[] connected;public int probePort;}
 
     // Service only manages room discovery/session tokens. Gameplay always runs on the host's Android/PC client.
     public sealed partial class GameLauncher : MonoBehaviour
@@ -47,6 +47,9 @@ namespace SaltLine
         private bool listed=true,showSettings=false,showPause=false,busy=false;
         private bool reconnecting=false,shouldReconnect=false;
         private Coroutine heartbeatRoutine;
+        private RoomLatency hostProbe;
+        private float gamePing;
+        private float samplePingAt;
         private RoomRecord[] rooms=Array.Empty<RoomRecord>();
         private Vector2 lobbyScroll,settingsScroll;
         private bool showOnline,wasListening,lightingHigh;
@@ -98,6 +101,7 @@ namespace SaltLine
         {
             if(Instance==this)Instance=null;
             if(manager!=null)manager.OnClientDisconnectCallback-=ClientDisconnected;
+            hostProbe?.Dispose();
             ReleaseMapPreviews();
             if(menuSkin!=null)Destroy(menuSkin);
             foreach(var texture in uiTextures)Destroy(texture);
@@ -225,6 +229,7 @@ namespace SaltLine
                 registered=true;
                 creatingRoom=false;
                 roomCode=reply.code;roomToken=reply.token;
+                if(GamePort<ushort.MaxValue) hostProbe=RoomLatency.Start(GamePort+1,roomToken);
                 status="房间 "+roomCode+" 已创建，等待至少一位玩家加入";
                 heartbeatRoutine=StartCoroutine(HeartbeatLoop());
             });
@@ -320,7 +325,7 @@ namespace SaltLine
                     var connected=new List<string>(capacity);
                     foreach(ulong client in manager.ConnectedClientsIds)
                         if(RejoinState.TryGetToken(client,out string token))connected.Add(token);
-                    request=new HostHeartbeat{token=roomToken,connected=connected.ToArray()};
+                    request=new HostHeartbeat{token=roomToken,connected=connected.ToArray(),probePort=hostProbe==null?0:GamePort+1};
                 }
                 yield return Post($"/v1/rooms/{roomCode}/heartbeat",request,reply=>
                 {
@@ -386,6 +391,8 @@ namespace SaltLine
         void LeaveGame()
         {
             shouldReconnect=false;reconnecting=false;
+            hostProbe?.Dispose();
+            hostProbe=null;
             if(heartbeatRoutine!=null)
             {
                 StopCoroutine(heartbeatRoutine);
@@ -419,6 +426,15 @@ namespace SaltLine
         {
             if(manager==null)return;
             bool listening=manager.IsListening;
+            CombatAudio.SetScene(WorldFactory.Instance.Index,listening && !busy && !WaitingForMatch);
+            if(manager.IsConnectedClient && !manager.IsHost && Time.unscaledTime>=samplePingAt)
+            {
+                ulong ping=manager.NetworkConfig.NetworkTransport.GetCurrentRtt(
+                    manager.NetworkConfig.NetworkTransport.ServerClientId);
+                if(ping>0 && ping<10000) gamePing=gamePing<=0?ping:Mathf.Lerp(gamePing,ping,.35f);
+                samplePingAt=Time.unscaledTime+1f;
+            }
+            else if(!manager.IsConnectedClient || manager.IsHost)gamePing=0;
             if(wasListening!=listening)
             {
                 wasListening=listening;
@@ -614,6 +630,9 @@ namespace SaltLine
             }
 
             var weapon=Weapons.Get(state.weapon);
+            if(gamePing>0)
+                GUI.Label(new Rect(w-170,70,150,25),$"直连 {Mathf.RoundToInt(gamePing)} ms",captionStyle);
+
             Rect ammo=new Rect(w-207,h*.176f,189,66);
             Fill(ammo,new Color(Panel.r,Panel.g,Panel.b,.87f));
             GUI.Label(new Rect(ammo.x+12,ammo.y+4,ammo.width-24,27),
@@ -733,9 +752,12 @@ namespace SaltLine
 
         void DrawAudioSettings()
         {
-            GUILayout.Label("总音量",sectionStyle);
-            float volume=Slider("音量",GameSettings.Volume,0f,1f);
-            if(!Mathf.Approximately(volume,GameSettings.Volume))GameSettings.Volume=volume;
+            float master=Slider("总音量",GameSettings.Volume,0f,1f);
+            if(!Mathf.Approximately(master,GameSettings.Volume))GameSettings.Volume=master;
+            float effects=Slider("音效音量",GameSettings.EffectsVolume,0f,1f);
+            if(!Mathf.Approximately(effects,GameSettings.EffectsVolume))GameSettings.EffectsVolume=effects;
+            float music=Slider("音乐音量",GameSettings.MusicVolume,0f,1f);
+            if(!Mathf.Approximately(music,GameSettings.MusicVolume))GameSettings.MusicVolume=music;
         }
 
         float Slider(string label,float value,float min,float max)

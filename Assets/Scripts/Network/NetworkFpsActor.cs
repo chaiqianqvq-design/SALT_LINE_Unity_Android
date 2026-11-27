@@ -27,6 +27,10 @@ namespace SaltLine
         private float wallWeight, switchWeight, landing, landingVelocity;
         private bool wasGrounded;
         private int displayedShotCount;
+        private int lastAudioWeapon=-1, lastReloadTick;
+        private float stepDistance;
+        private Vector3 audioPosition;
+        private bool hasAudioPosition;
         private GameObject visual;
         private Animation characterAnimation;
         private string activeClip;
@@ -105,6 +109,7 @@ namespace SaltLine
                 visual.SetActive(false);
                 var cameraObject=new GameObject("FPSCamera");
                 cameraObject.transform.SetParent(transform,false);
+                cameraObject.tag="MainCamera";
                 viewCam=cameraObject.AddComponent<Camera>();
                 cameraObject.AddComponent<AudioListener>();
                 viewCam.fieldOfView=76f;viewCam.nearClipPlane=.035f;viewCam.farClipPlane=180f;
@@ -181,6 +186,7 @@ namespace SaltLine
             viewCam.transform.localRotation=Quaternion.Euler(localPitch*Mathf.Rad2Deg-viewLift,0,0);
             float baseFov=GameSettings.FieldOfView;
             float scopedFov=Mathf.Min(spec.AimFov,baseFov-5f);
+            PlayMovementAudio(current,transform.position,true);
             viewCam.fieldOfView=Mathf.Lerp(viewCam.fieldOfView,aim&&!spec.Melee?scopedFov:baseFov,1f-Mathf.Exp(-16f*dt));
             weaponCam.fieldOfView=viewCam.fieldOfView;
 
@@ -241,6 +247,41 @@ namespace SaltLine
             if(active.Model.activeSelf!=alive)active.Model.SetActive(alive);
         }
 
+        void PlayMovementAudio(PlayerState state,Vector3 position,bool local)
+        {
+            if(state.hp==0 || NetworkRound.Instance==null || NetworkRound.Instance.Phase.Value!=1)
+            {
+                hasAudioPosition=false;
+                return;
+            }
+            if(lastAudioWeapon>=0 && state.weapon!=lastAudioWeapon)
+                CombatAudio.Play(CombatAudio.Cue.Equip,position,local,state.weapon>=Weapons.FirstKnife?1:0);
+            lastAudioWeapon=state.weapon;
+            if(state.reloadUntil>state.tick && state.reloadUntil!=lastReloadTick)
+            {
+                lastReloadTick=state.reloadUntil;
+                CombatAudio.Play(CombatAudio.Cue.Reload,position,local);
+            }
+            if(state.reloadUntil==0)lastReloadTick=0;
+
+            Vector3 movement=position-audioPosition;
+            movement.y=0;
+            audioPosition=position;
+            if(!hasAudioPosition || movement.sqrMagnitude>2f || !state.grounded)
+            {
+                hasAudioPosition=true;
+                stepDistance=0;
+                return;
+            }
+            stepDistance+=movement.magnitude;
+            float stride=state.crouch?1.08f:1.55f;
+            if(stepDistance>=stride)
+            {
+                stepDistance-=stride;
+                CombatAudio.Play(CombatAudio.Cue.Step,position,local,WorldFactory.Instance.Index);
+            }
+        }
+
         static Bounds RotatedBounds(Bounds bounds,Quaternion rotation)
         {
             var result=new Bounds(rotation*bounds.center,Vector3.zero);
@@ -284,6 +325,7 @@ namespace SaltLine
             transform.position=Vector3.Lerp(a.state.pos,b.state.pos,t);
             transform.rotation=Quaternion.Euler(0,Mathf.LerpAngle(a.state.yaw*Mathf.Rad2Deg,b.state.yaw*Mathf.Rad2Deg,t),0);
             if(visual.activeSelf!=(b.state.hp>0))visual.SetActive(b.state.hp>0);
+            PlayMovementAudio(b.state,transform.position,false);
             if(characterAnimation==null||b.state.hp==0)return;
             Vector3 movement=b.state.pos-a.state.pos;
             movement.y=0;
@@ -562,6 +604,7 @@ namespace SaltLine
                 if(activeClip!=null&&activeClip.EndsWith("_shoot")&&characterAnimation!=null&&visual.activeInHierarchy)
                     characterAnimation.Play(activeClip,PlayMode.StopSameLayer);
             }
+            if(spec.Melee)CombatAudio.Play(CombatAudio.Cue.Swing,from,IsOwner);
             if(!spec.Melee)
             {
                 var direction=(to-from).normalized;
@@ -577,6 +620,9 @@ namespace SaltLine
                         muzzle=candidate;
                 }
                 ShotVfx.Spawn(muzzle,to,hitSurface,spec.Kind,++displayedShotCount);
+                CombatAudio.Play(CombatAudio.Cue.Shot,muzzle,IsOwner,weapon);
+                if(IsOwner) CombatAudio.Play(CombatAudio.Cue.Casing,muzzle,false,1);
+                if(hitSurface) CombatAudio.Play(CombatAudio.Cue.Impact,to,false,WorldFactory.Instance.Index==2?2:0);
             }
         }
         void Respawn()
