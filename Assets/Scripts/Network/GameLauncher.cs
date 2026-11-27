@@ -57,12 +57,20 @@ namespace SaltLine
         private static readonly Color Muted=new Color(.62f,.74f,.76f,1f);
         private NetworkManager manager;
         private Camera menuCamera;
+        private Vector3 yardCameraPosition;
+        private Quaternion yardCameraRotation;
+        private int menuCameraMap=-1;
         void Awake(){Instance=this;Application.runInBackground=true;Time.fixedDeltaTime=1f/Rulebook.TickRate;}
         void Start()
         {
             Screen.orientation=ScreenOrientation.LandscapeLeft;
             GameSettings.Apply();manager=NetworkManager.Singleton;
             menuCamera=GameObject.Find("MenuCamera")?.GetComponent<Camera>();
+            if(menuCamera!=null)
+            {
+                yardCameraPosition=menuCamera.transform.position;
+                yardCameraRotation=menuCamera.transform.rotation;
+            }
             sun=GameObject.Find("Sun")?.GetComponent<Light>();
             highGrade=GameObject.Find("High_ColorGrading")?.GetComponent<Volume>();
             SyncLighting();
@@ -270,7 +278,11 @@ namespace SaltLine
             }
             if(menuCamera!=null && menuCamera.gameObject.activeSelf==listening)
                 menuCamera.gameObject.SetActive(!listening);
-            if(!listening)MobileInput.Deactivate();
+            if(!listening)
+            {
+                MobileInput.Deactivate();
+                UpdateMenuCamera();
+            }
             if(Input.GetKeyDown(KeyCode.Escape))
             {
                 if(showSettings)showSettings=false;
@@ -285,6 +297,19 @@ namespace SaltLine
                 frameSampleSeconds=0;
                 frameSampleCount=0;
             }
+        }
+
+        void UpdateMenuCamera()
+        {
+            int shownMap=WorldFactory.Instance.Index;
+            if(menuCamera==null||menuCameraMap==shownMap)return;
+            menuCameraMap=shownMap;
+            if(shownMap==1)
+            {
+                menuCamera.transform.position=new Vector3(-10.5f,1.66f,-11.8f);
+                menuCamera.transform.LookAt(new Vector3(-5.5f,2.55f,2.6f));
+            }
+            else menuCamera.transform.SetPositionAndRotation(yardCameraPosition,yardCameraRotation);
         }
 
         void TogglePause()
