@@ -14,12 +14,18 @@ namespace SaltLine
         public ArenaSpec Arena { get; private set; }
         public int Index { get; private set; } = -1;
         GameObject world;
+        readonly Light[] practicals=new Light[8];
+        ReflectionProbe localReflection;
         readonly Dictionary<string,Material> materials=new Dictionary<string,Material>();
         void Awake() { Instance=this; }
         public void Build(int index)
         {
             if(Index==index && world!=null)return;
-            if(world!=null)Destroy(world);
+            if(world!=null)
+            {
+                world.SetActive(false);
+                Destroy(world);
+            }
             Arena=Arenas.Load(index);Index=index;
             world=new GameObject("World_"+Arena.id+"_HighFidelity");
             world.transform.SetParent(transform,false);
@@ -50,6 +56,7 @@ namespace SaltLine
             RenderSettings.fogMode=FogMode.ExponentialSquared;
             RenderSettings.fogColor=index==1 ? new Color(.24f,.33f,.41f) : new Color(.32f,.37f,.43f);
             RenderSettings.fogDensity=.0065f;
+            ApplyLighting(GameSettings.HighQuality);
         }
         string MaterialStyle(string source)
         {
@@ -179,7 +186,7 @@ namespace SaltLine
         }
         void AddPracticalLighting()
         {
-            for(int i=0;i<8;i++)
+            for(int i=0;i<practicals.Length;i++)
             {
                 bool side=i<4;
                 float t=((i%4)+.5f)/4f-.5f;
@@ -189,21 +196,47 @@ namespace SaltLine
                 z=Mathf.Clamp(z,-Arena.depth*.5f+.55f,Arena.depth*.5f-.55f);
                 float y=4.65f;
                 Box("CagedLightHousing_"+i,new Vector3(x,y,z),new Vector3(.45f,.21f,.45f),"steel",.035f);
+                var lens=Box("FixtureLens_"+i,new Vector3(x,y-.125f,z),new Vector3(.32f,.035f,.31f),"FixtureLens",.012f);
+                lens.GetComponent<MeshRenderer>().shadowCastingMode=ShadowCastingMode.Off;
                 var go=new GameObject("WarmIndustrialPractical_"+i);
-                go.transform.SetParent(world.transform,false);go.transform.localPosition=new Vector3(x,y-.2f,z);
-                Light lamp=go.AddComponent<Light>();
-                lamp.type=LightType.Point;lamp.color=new Color(1f,.73f,.43f);
-                lamp.range=13f;lamp.intensity=2.2f;
-                lamp.shadows=(i==0||i==5)?LightShadows.Soft:LightShadows.None;
-                lamp.shadowStrength=.52f;
+                go.transform.SetParent(world.transform,false);
+                go.transform.localPosition=new Vector3(x,y-.19f,z);
+                Vector3 inward=new Vector3(-x,0,-z).normalized;
+                go.transform.localRotation=Quaternion.LookRotation((Vector3.down+inward*.42f).normalized);
+                practicals[i]=go.AddComponent<Light>();
             }
         }
+
+        public void ApplyLighting(bool high)
+        {
+            for(int i=0;i<practicals.Length;i++)
+            {
+                var lamp=practicals[i];
+                if(lamp==null)continue;
+                lamp.type=high?LightType.Spot:LightType.Point;
+                lamp.useColorTemperature=high;
+                if(high)
+                {
+                    lamp.spotAngle=105f;
+                    lamp.innerSpotAngle=70f;
+                    lamp.colorTemperature=3050f;
+                }
+                lamp.color=high?Color.white:new Color(1f,.73f,.43f);
+                lamp.range=high?15f:13f;
+                lamp.intensity=high?3.6f:2.2f;
+                lamp.shadows=(i==0||i==5)?LightShadows.Soft:LightShadows.None;
+                lamp.shadowStrength=high?.78f:.52f;
+            }
+            if(localReflection!=null)localReflection.boxProjection=high;
+        }
+
         void AddAmbientReflection()
         {
             var go=new GameObject("LocalRealtimeReflection_OnceOnAwake");
             go.transform.SetParent(world.transform,false);
             go.transform.localPosition=new Vector3(0,3.0f,0);
             ReflectionProbe p=go.AddComponent<ReflectionProbe>();
+            localReflection=p;
             p.mode=UnityEngine.Rendering.ReflectionProbeMode.Realtime;
             p.refreshMode=UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
             p.timeSlicingMode=UnityEngine.Rendering.ReflectionProbeTimeSlicingMode.IndividualFaces;

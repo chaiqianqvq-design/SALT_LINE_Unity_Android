@@ -4,8 +4,7 @@ using Unity.Netcode;
 
 namespace SaltLine
 {
-    // This uses the same X/Z axes, movement speeds, jump/gravity and AABB collision order as the web game.
-    // It intentionally does NOT use PhysX for network movement, so the input replay is repeatable.
+    // Both the host and predicted clients use the same swept map collision and fixed tick.
     public struct PlayerInput : INetworkSerializable
     {
         public int sequence;
@@ -55,40 +54,140 @@ namespace SaltLine
 
     public static class Movement
     {
+        const float ContactSkin=.002f;
+        const float StandingHeight=1.76f;
+        const float CrouchedHeight=1.27f;
+        const float Gravity=17.2f;
+        const float JumpSpeed=6.55f;
+
         public static void Step(ref PlayerState body, PlayerInput input, ArenaSpec arena)
         {
-            const float dt = 1f / Rulebook.TickRate;
-            body.yaw = input.yaw;
-            body.pitch = input.pitch;
-            body.crouch = (input.flags & Rulebook.Crouch) != 0;
-            bool sprint = (input.flags & Rulebook.Sprint) != 0 && input.forward > .25f &&
-                (input.flags & (Rulebook.Aim | Rulebook.Fire | Rulebook.Crouch)) == 0;
-            float speed = body.crouch ? 2.4f : (input.flags & Rulebook.Aim) != 0 ? 2.9f : sprint ? 7.2f : 4.8f;
-            float length = Mathf.Max(1f, Mathf.Sqrt(input.strafe * input.strafe + input.forward * input.forward));
-            float sn = Mathf.Sin(input.yaw), cs = Mathf.Cos(input.yaw);
-            float dx = (cs * input.strafe + sn * input.forward) * speed * dt / length;
-            float dz = (-sn * input.strafe + cs * input.forward) * speed * dt / length;
-            if (body.grounded && !body.crouch && (input.flags & Rulebook.Jump) != 0)
-            { body.vy = 6.55f; body.grounded = false; }
-            if (!body.grounded) body.vy -= 17.2f * dt;
-            float y = Mathf.Max(0, body.pos.y + body.vy * dt);
-            float foot = Mathf.Max(body.pos.y, y);
-            if (!SolidAt(arena, body.pos.x + dx,body.pos.z,foot,Rulebook.PlayerRadius)) body.pos.x += dx;
-            if (!SolidAt(arena, body.pos.x,body.pos.z + dz,foot,Rulebook.PlayerRadius)) body.pos.z += dz;
-            float floor = 0f;
-            foreach (ArenaBlock block in arena.solids)
-                if (body.pos.y >= block.h - .002f && block.Overlaps(body.pos.x,body.pos.z,Rulebook.PlayerRadius * .7f))
-                    floor = Mathf.Max(floor, block.h);
-            body.pos.y = Mathf.Max(y, floor);
-            body.grounded = body.pos.y <= floor + .002f && body.vy <= 0;
-            if (body.grounded) body.vy = 0f;
+            const float dt=1f/Rulebook.TickRate;
+            body.yaw=input.yaw;
+            body.pitch=input.pitch;
+            bool wantsCrouch=(input.flags&Rulebook.Crouch)!=0;
+            body.crouch=wantsCrouch||(body.crouch&&!CanStand(arena,body.pos));
+            float height=body.crouch?CrouchedHeight:StandingHeight;
+
+            bool sprint=(input.flags&Rulebook.Sprint)!=0 && input.forward>.25f &&
+                (input.flags&(Rulebook.Aim|Rulebook.Fire))==0 && !body.crouch;
+            float speed=body.crouch?2.4f:(input.flags&Rulebook.Aim)!=0?2.9f:sprint?7.2f:4.8f;
+            float length=Mathf.Max(1f,Mathf.Sqrt(input.strafe*input.strafe+input.forward*input.forward));
+            float sn=Mathf.Sin(input.yaw),cs=Mathf.Cos(input.yaw);
+            float dx=(cs*input.strafe+sn*input.forward)*speed*dt/length;
+            float dz=(-sn*input.strafe+cs*input.forward)*speed*dt/length;
+
+            if(body.grounded && !body.crouch && (input.flags&Rulebook.Jump)!=0)
+            {
+                body.vy=JumpSpeed;
+                body.grounded=false;
+            }
+            float oldY=body.pos.y;
+            if(!body.grounded)body.vy-=Gravity*dt;
+            if(body.vy>0f)
+            {
+                float rise=body.vy*dt;
+                ClampRise(arena.solids,false,body.pos,height,ref rise);
+                ClampRise(arena.overhead,true,body.pos,height,ref rise);
+                body.pos.y+=rise;
+                if(rise<body.vy*dt)body.vy=0f;
+            }
+
+            // Sweep each horizontal component so contact stops at the wall and leaves the
+            // tangential component free. The source boxes stay shared by both simulations.
+            body.pos.x+=SweepAxis(arena,body.pos,height,dx,true);
+            body.pos.z+=SweepAxis(arena,body.pos,height,dz,false);
+
+            if(body.vy>0f)
+            {
+                body.grounded=false;
+                return;
+            }
+            float floor=0f;
+            FindFloor(arena.solids,body.pos,oldY,ref floor);
+            FindFloor(arena.overhead,body.pos,oldY,ref floor);
+            float desiredY=body.pos.y+body.vy*dt;
+            if(body.grounded && floor<body.pos.y-ContactSkin)
+            {
+                body.vy=-Gravity*dt;
+                desiredY=body.pos.y+body.vy*dt;
+            }
+            body.pos.y=Mathf.Max(desiredY,floor);
+            body.grounded=body.pos.y<=floor+ContactSkin;
+            if(body.grounded)
+            {
+                body.pos.y=floor;
+                body.vy=0f;
+            }
         }
-        private static bool SolidAt(ArenaSpec a,float x,float z,float foot,float pad)
+
+        static bool CanStand(ArenaSpec arena,Vector3 feet)
         {
-            foreach (ArenaBlock b in a.solids)
-                if (foot < b.h - .002f && b.Overlaps(x,z,pad)) return true;
+            return !OverlapsBody(arena.solids,false,feet,StandingHeight)
+                && !OverlapsBody(arena.overhead,true,feet,StandingHeight);
+        }
+
+        static bool OverlapsBody(ArenaBlock[] blocks,bool overhead,Vector3 feet,float height)
+        {
+            foreach(var block in blocks)
+                if(feet.y<block.h-ContactSkin && feet.y+height>(overhead?block.bottom:0f)+ContactSkin &&
+                   block.Overlaps(feet.x,feet.z,Rulebook.PlayerRadius-ContactSkin))
+                    return true;
             return false;
         }
+
+        static void ClampRise(ArenaBlock[] blocks,bool overhead,Vector3 feet,float height,ref float rise)
+        {
+            float head=feet.y+height;
+            foreach(var block in blocks)
+            {
+                float underside=overhead?block.bottom:0f;
+                if(underside<head-ContactSkin || !block.Overlaps(feet.x,feet.z,Rulebook.PlayerRadius-ContactSkin))
+                    continue;
+                rise=Mathf.Min(rise,Mathf.Max(0f,underside-ContactSkin-head));
+            }
+        }
+
+        static void FindFloor(ArenaBlock[] blocks,Vector3 feet,float previousY,ref float floor)
+        {
+            foreach(var block in blocks)
+                if(previousY>=block.h-ContactSkin &&
+                   block.Overlaps(feet.x,feet.z,Rulebook.PlayerRadius*.7f))
+                    floor=Mathf.Max(floor,block.h);
+        }
+
+        static float SweepAxis(ArenaSpec arena,Vector3 feet,float height,float delta,bool xAxis)
+        {
+            if(Mathf.Abs(delta)<.000001f)return 0f;
+            float distance=Mathf.Abs(delta);
+            float direction=Mathf.Sign(delta);
+            ClampAxis(arena.solids,false,feet,height,xAxis,direction,ref distance);
+            ClampAxis(arena.overhead,true,feet,height,xAxis,direction,ref distance);
+            return distance*direction;
+        }
+
+        static void ClampAxis(ArenaBlock[] blocks,bool overhead,Vector3 feet,float height,
+            bool xAxis,float direction,ref float distance)
+        {
+            float axis=xAxis?feet.x:feet.z;
+            float tangent=xAxis?feet.z:feet.x;
+            float pad=Rulebook.PlayerRadius-ContactSkin;
+            foreach(var block in blocks)
+            {
+                float underside=overhead?block.bottom:0f;
+                if(feet.y>=block.h-ContactSkin || feet.y+height<=underside+ContactSkin)continue;
+                float tangentCenter=xAxis?block.z:block.x;
+                float tangentHalf=(xAxis?block.d:block.w)*.5f+pad;
+                if(Mathf.Abs(tangent-tangentCenter)>=tangentHalf)continue;
+                float center=xAxis?block.x:block.z;
+                float half=(xAxis?block.w:block.d)*.5f+pad;
+                float along=(center-axis)*direction;
+                // Moving away is allowed if a spawn or correction is slightly inside the margin.
+                if(along<0f)continue;
+                distance=Mathf.Min(distance,Mathf.Max(0f,along-half));
+            }
+        }
+
         public static Vector3 Forward(float yaw,float pitch)
         {
             float h = Mathf.Cos(pitch);
