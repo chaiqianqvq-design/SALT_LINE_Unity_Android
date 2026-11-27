@@ -7,6 +7,7 @@ const GRACE=45_000, HOST_TTL=20_000, MAX_ROOMS=128;
 const capacityValid=n=>Number.isInteger(n)&&n>=2&&n<=8;
 const mapIds=new Set(['junction','tidal','dry-channel']);
 const validMap=m=>mapIds.has(m);
+const protocolVersion=n=>Number.isInteger(n)&&n>0&&n<=65535?n:0;
 const code=()=>Array.from({length:5},()=>ABC[randomInt(ABC.length)]).join('');
 const token=()=>randomBytes(24).toString('base64url');
 const cleanName=n=>typeof n==='string'?[...n.trim()].slice(0,18).join('')||'游骑兵':'游骑兵';
@@ -59,11 +60,12 @@ export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0
     {
       const includeUnavailable=url.searchParams.get('view')==='all';
       const published=[...rooms.values()].filter(r=>r.listed &&
-        (includeUnavailable || (r.phase==='lobby' && r.members.size<r.capacity)));
+        (includeUnavailable || (r.protocol===0 && r.phase==='lobby' && r.members.size<r.capacity)));
       return json(res,200,{ok:true,rooms:published.map(r=>{
         const hostName=r.members.get(r.hostId).name;
         const result={code:r.code,map:r.map,players:r.members.size,capacity:r.capacity,phase:r.phase,
           hostName,full:r.members.size>=r.capacity};
+        if(r.protocol>0)result.protocol=r.protocol;
         if(r.confirmRoster)
         {
           result.roster=[...r.members.values()].filter(m=>m.confirmed)
@@ -85,16 +87,17 @@ export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0
       let id=code();while(rooms.has(id))id=code();
       const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now(),confirmed:true};
       const r={code:id,capacity:b.capacity,map:b.map,hostId:hostMember.id,hostSeen:Date.now(),
-        endpointIp:ip,port:b.port,listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
+        endpointIp:ip,port:b.port,protocol:protocolVersion(b.protocol),listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
       rooms.set(id,r);
       return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port});
     }
-    const found=path.match(/^\/v1\/rooms\/([A-Z2-9]{5})\/(join|resume|heartbeat|leave|start)$/);
+    const found=path.match(/^\/v1\/rooms\/([A-Z2-9]{5})\/(join|resume|heartbeat|leave|start|approve)$/);
     if(!found)return routeError(res,404,'not found');
     const r=rooms.get(found[1]),act=found[2];
     if(!r)return routeError(res,404,'room missing');
     if(act==='join')
     {
+      if(protocolVersion(b.protocol)!==r.protocol)return routeError(res,409,'incompatible version');
       if(r.phase!=='lobby')return routeError(res,409,'round already started; resume only');
       if(r.members.size>=r.capacity)return routeError(res,409,'room full');
       const m={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now()};
@@ -103,6 +106,14 @@ export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0
     }
     const m=memberFor(r,b);
     if(!m)return routeError(res,403,'invalid member token');
+    if(act==='approve')
+    {
+      if(m.id!==r.hostId)return routeError(res,403,'host only');
+      const guest=memberFor(r,{token:b.member});
+      if(!guest || guest.id===r.hostId)return routeError(res,403,'invalid member');
+      if(Date.now()-guest.seen>GRACE)return routeError(res,403,'join window expired');
+      return json(res,200,{ok:true});
+    }
     if(act==='resume')
     {
       if(Date.now()-m.seen>GRACE&&m.id!==r.hostId)return routeError(res,403,'resume window expired');

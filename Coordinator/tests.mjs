@@ -39,13 +39,17 @@ test('room browser reports only host-confirmed players and keeps full rooms visi
  };
  const list=async(query='')=>(await(await fetch(base+query)).json()).rooms;
  try{
-  const host=await post('',{map:'dry-channel',capacity:2,name:'夜雨',port:7777,confirmRoster:true});
+  const host=await post('',{map:'dry-channel',capacity:2,name:'夜雨',port:7777,confirmRoster:true,protocol:4});
   const room='/'+host.code;
   assert.equal(host.ok,true);
-  const guest=await post(room+'/join',{name:'海风'});
+  assert.equal((await post(room+'/join',{name:'旧版本'})).error,'incompatible version');
+  const guest=await post(room+'/join',{name:'海风',protocol:4});
+  assert.equal((await post(room+'/approve',{token:guest.token,member:guest.token})).error,'host only');
+  assert.equal((await post(room+'/approve',{token:host.token,member:'invalid'})).error,'invalid member');
+  assert.equal((await post(room+'/approve',{token:host.token,member:guest.token})).ok,true);
   const [reserved]=await list('?view=all');
   assert.deepEqual(reserved,{code:host.code,map:'dry-channel',players:1,capacity:2,phase:'lobby',
-   hostName:'夜雨',full:true,roster:[{name:'夜雨',host:true}]});
+   hostName:'夜雨',full:true,protocol:4,roster:[{name:'夜雨',host:true}]});
   assert.deepEqual(await list(),[]);
   await post(room+'/heartbeat',{token:guest.token,connected:[guest.token]});
   assert.equal((await list('?view=all'))[0].players,1);
@@ -54,7 +58,7 @@ test('room browser reports only host-confirmed players and keeps full rooms visi
   assert.equal(confirmed.players,2);
   assert.deepEqual(confirmed.roster,[{name:'夜雨',host:true},{name:'海风',host:false}]);
   await post(room+'/leave',{token:guest.token});
-  assert.equal((await list())[0].players,1);
+  assert.equal((await list('?view=all'))[0].players,1);
   await post(room+'/leave',{token:host.token});
   assert.deepEqual(await list('?view=all'),[]);
  } finally {server.close();await once(server,'close');}
