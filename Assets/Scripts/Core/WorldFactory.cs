@@ -79,25 +79,13 @@ namespace SaltLine
         }
         Material GetMaterial(string style)
         {
-            if(materials.TryGetValue(style,out var m))return m;
-            Shader shader=Shader.Find("Universal Render Pipeline/Lit");
-            if(shader==null)shader=Shader.Find("Standard");
-            Material mat=new Material(shader);mat.name="HiFi_"+style;
-            Texture2D baseTex=Resources.Load<Texture2D>("Textures/"+style+"-base");
-            Texture2D normal=Resources.Load<Texture2D>("Textures/"+style+"-normal");
-            Texture2D metallic=Resources.Load<Texture2D>("Textures/"+style+"-metallic");
-            Texture2D ao=Resources.Load<Texture2D>("Textures/"+style+"-ao");
-            Texture2D height=Resources.Load<Texture2D>("Textures/"+style+"-height");
-            if(baseTex!=null) {mat.SetTexture("_BaseMap",baseTex);mat.SetTexture("_MainTex",baseTex);}
-            else mat.SetColor("_BaseColor",new Color(.48f,.51f,.53f));
-            if(normal!=null){mat.EnableKeyword("_NORMALMAP");mat.SetTexture("_BumpMap",normal);mat.SetFloat("_BumpScale",1.05f);}
-            if(metallic!=null){mat.EnableKeyword("_METALLICSPECGLOSSMAP");mat.SetTexture("_MetallicGlossMap",metallic);}
-            if(ao!=null){mat.EnableKeyword("_OCCLUSIONMAP");mat.SetTexture("_OcclusionMap",ao);mat.SetFloat("_OcclusionStrength",1f);}
-            if(height!=null){mat.EnableKeyword("_PARALLAXMAP");mat.SetTexture("_ParallaxMap",height);mat.SetFloat("_Parallax",style=="brick"?.014f:.009f);}
-            mat.SetFloat("_Metallic",style=="steel"?.95f:style=="hazard"?.55f:.06f);
-            mat.SetFloat("_Smoothness",1f); // Authored ORM smoothness is stored in MetallicSmoothness alpha.
-            mat.enableInstancing=true;
-            materials.Add(style,mat);return mat;
+            if(materials.TryGetValue(style,out var material))return material;
+            // Use the generated asset with its authored PBR maps and build-time shader keywords.
+            material=Resources.Load<Material>("RuntimeMaterials/"+style);
+            if(material==null)
+                throw new InvalidOperationException("Missing generated SaltLine map material: "+style);
+            materials.Add(style,material);
+            return material;
         }
         void AddArchitecturalDetails(int i,ArenaBlock b,string style)
         {
