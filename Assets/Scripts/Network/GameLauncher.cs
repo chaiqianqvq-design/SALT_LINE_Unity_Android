@@ -59,7 +59,6 @@ namespace SaltLine
         private Volume highGrade;
         private float frameSampleSeconds;
         private int frameSampleCount, measuredFps;
-        private static readonly int[] FrameRateOptions={30,60,90,120};
         private static readonly string[] SettingsTabs={"画面","操作","声音"};
         private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
         public bool GameplayOverlay => busy || reconnecting || showPause || showSettings || WaitingForMatch;
@@ -707,7 +706,7 @@ namespace SaltLine
             GUILayout.Label("目标帧率",sectionStyle);
             GUILayout.Label($"实测 {measuredFps} FPS    屏幕 {Screen.currentResolution.refreshRateRatio.value:F0} Hz",captionStyle);
             GUILayout.BeginHorizontal();
-            foreach(int fps in FrameRateOptions)
+            foreach(int fps in GameSettings.FrameRateOptions)
                 if(GUILayout.Button(fps.ToString(),GameSettings.Fps==fps?selectedStyle:GUI.skin.button)&&GameSettings.Fps!=fps)
                     GameSettings.Fps=fps;
             GUILayout.EndHorizontal();
