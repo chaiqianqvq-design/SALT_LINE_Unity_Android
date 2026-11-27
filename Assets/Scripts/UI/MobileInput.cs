@@ -3,7 +3,7 @@ using UnityEngine;
 namespace SaltLine
 {
     // Touch input and the drawn controls share a safe-area layout in screen coordinates.
-    public sealed class MobileInput : MonoBehaviour
+    public sealed partial class MobileInput : MonoBehaviour
     {
         public static MobileInput Instance { get; private set; }
         private static bool active;
@@ -45,13 +45,31 @@ namespace SaltLine
             public Vector2 Stick;
             public float StickRadius;
 
+            public Rect GetKey(int index) => index switch
+            {
+                0=>Fire, 1=>Aim, 2=>Jump, 3=>Crouch, 4=>Reload, _=>Sprint
+            };
+
+            public void SetKey(int index,Rect rect)
+            {
+                switch(index)
+                {
+                    case 0: Fire=rect;break;
+                    case 1: Aim=rect;break;
+                    case 2: Jump=rect;break;
+                    case 3: Crouch=rect;break;
+                    case 4: Reload=rect;break;
+                    case 5: Sprint=rect;break;
+                }
+            }
+
             public static TouchLayout Create(Rect area)
             {
                 float h=Mathf.Min(area.height,area.width*.66f);
                 float right=area.xMax;
                 float left=area.xMin;
                 float bottom=area.yMin;
-                return new TouchLayout
+                var result=new TouchLayout
                 {
                     Safe=area,
                     Fire=Centered(right-.135f*h,bottom+.27f*h,.162f*h,.162f*h),
@@ -66,6 +84,9 @@ namespace SaltLine
                     Stick=new Vector2(left+.18f*h,bottom+.2f*h),
                     StickRadius=.091f*h,
                 };
+                for(int i=0;i<Keys.Length;i++)
+                    result.SetKey(i,PlaceKey(result.GetKey(i),area,i));
+                return result;
             }
         }
 
@@ -83,7 +104,7 @@ namespace SaltLine
 
         static Rect Centered(float x,float y,float w,float h) => new Rect(x-w*.5f,y-h*.5f,w,h);
         static bool InCircle(Vector2 point,Rect region) =>
-            (point-region.center).sqrMagnitude<=region.width*region.width*.25f;
+            region.width>0f&&(point-region.center).sqrMagnitude<=region.width*region.width*.25f;
         static bool GameplayBlocked => GameLauncher.Instance!=null && GameLauncher.Instance.GameplayOverlay;
         private static void Read()
         {
@@ -158,7 +179,7 @@ namespace SaltLine
                             moveFinger=id;
                             moveStart=GameSettings.FloatingStick?p:controls.Stick;
                         }
-                        else if(lookFinger<0 && p.x>controls.Safe.center.x*.8f)lookFinger=id;
+                        else if(lookFinger<0)lookFinger=id;
                     }
                 }
                 if(id==moveFinger)
@@ -212,14 +233,15 @@ namespace SaltLine
         }
         GUIStyle touchStyle;
         Texture2D disc, rim;
-        static readonly Color Glass=new Color(.041f,.082f,.10f);
-        static readonly Color Edge=new Color(.65f,.81f,.83f);
-        static readonly Color Active=new Color(.99f,.69f,.34f);
+        static readonly Color Glass=new Color(.064f,.079f,.098f);
+        static readonly Color Edge=new Color(.67f,.73f,.79f);
+        static readonly Color Active=new Color(.96f,.739f,.344f);
 
         void OnDestroy()
         {
             if(disc!=null)Destroy(disc);
             if(rim!=null)Destroy(rim);
+            if(glyphs!=null)foreach(var glyph in glyphs)Destroy(glyph);
             if(Instance==this)Instance=null;
         }
 
@@ -248,15 +270,15 @@ namespace SaltLine
             float alpha=Mathf.Clamp(PlayerPrefs.GetFloat("hudAlpha",.68f),.24f,1f);
             if(touchStyle==null)
                 touchStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontStyle=FontStyle.Bold,wordWrap=false};
-            if(disc==null){disc=CircleMask(false);rim=CircleMask(true);}
+            if(disc==null){disc=CircleMask(false);rim=CircleMask(true);CreateGlyphs();}
             touchStyle.fontSize=Mathf.RoundToInt(Mathf.Clamp(controls.Fire.width*.19f,13f,34f));
             Color previous=GUI.color;
-            DrawKey(controls.Fire,"射击",fire,alpha,true);
-            DrawKey(controls.Aim,"开镜",Aiming,alpha);
-            DrawKey(controls.Jump,"跳跃",jump,alpha);
-            DrawKey(controls.Crouch,"蹲下",crouch,alpha);
-            DrawKey(controls.Reload,"换弹",reload,alpha);
-            DrawKey(controls.Sprint,"疾跑",sprint,alpha);
+            DrawKey(controls.Fire,0,fire,alpha,true);
+            DrawKey(controls.Aim,1,Aiming,alpha);
+            DrawKey(controls.Jump,2,jump,alpha);
+            DrawKey(controls.Crouch,3,crouch,alpha);
+            DrawKey(controls.Reload,4,reload,alpha);
+            DrawKey(controls.Sprint,5,sprint,alpha);
 
             DrawWeapon(controls.Primary,selectedWeapon<3?Weapons.Get(selectedWeapon).Name:"主武器",selectedWeapon<3,alpha);
             DrawWeapon(controls.Sidearm,"手枪",selectedWeapon==Weapons.FirstPistol,alpha);
@@ -276,14 +298,15 @@ namespace SaltLine
             GUI.color=previous;
         }
 
-        void DrawKey(Rect screenRect,string label,bool pressed,float alpha,bool main=false)
+        void DrawKey(Rect screenRect,int key,bool pressed,float alpha,bool main=false)
         {
+            if(screenRect.width<=0f)return;
             Rect rect=GuiRect(screenRect);
             Tint(rect,disc,pressed||main?Active:Glass,pressed?alpha:main?alpha*.69f:alpha*.85f);
             Tint(rect,rim,pressed||main?Active:Edge,alpha);
-            touchStyle.normal.textColor=pressed||main?Glass:Color.white;
-            GUI.color=new Color(1f,1f,1f,alpha);
-            GUI.Label(rect,label,touchStyle);
+            float glyphSize=rect.width*.57f;
+            Tint(Centered(rect.center.x,rect.center.y,glyphSize,glyphSize),glyphs[key],
+                pressed||main?Glass:Color.white,alpha);
         }
 
         void DrawWeapon(Rect screenRect,string label,bool selected,float alpha)

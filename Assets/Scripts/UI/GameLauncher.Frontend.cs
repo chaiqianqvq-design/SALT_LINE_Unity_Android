@@ -15,7 +15,7 @@ namespace SaltLine
         private string search = "", selectedRoomCode = "", roomsError = "";
         private int mapFilter = -1;
         private int confirmedPlayers;
-        private bool creatingRoom, codeEntry, lobbyConnection, roomsLoading, hideFull;
+        private bool creatingRoom, codeEntry, lobbyConnection, roomsLoading, hideFull, showHudEditor;
         private float refreshAt;
         private readonly List<RoomRecord> visibleRooms = new List<RoomRecord>();
 
@@ -248,7 +248,7 @@ namespace SaltLine
 
         static string MapTitle(int index) => index < 0 ? "未知地图" : Arenas.Name(index);
         static string RoomState(RoomRecord room) =>
-            Arenas.IndexOf(room.map) < 0 ? "需要更新游戏" :
+            Arenas.IndexOf(room.map) < 0 || room.protocol != NetworkProtocol ? "版本不兼容" :
             room.players >= room.capacity || room.full ? "已满" :
             room.phase != "lobby" ? "对局中" : "等待加入";
 
@@ -455,6 +455,16 @@ namespace SaltLine
         {
             FrontendBackdrop(w, h);
             DrawHeader(w, true);
+            if (showHudEditor && MobileInput.Instance!=null)
+            {
+                MobileInput.Instance.DrawLayoutEditor(w,h);
+                if(GUI.Button(new Rect((w-118)*.5f,h-61,118,43),"完成",primaryStyle))
+                {
+                    showHudEditor=false;
+                    PlayerPrefs.Save();
+                }
+                return;
+            }
             float side = Mathf.Clamp(w * .22f, 145, 230);
             var nav = new Rect(24, 96, side, h - 120);
             PanelFrame(nav, Panel, Edge);
