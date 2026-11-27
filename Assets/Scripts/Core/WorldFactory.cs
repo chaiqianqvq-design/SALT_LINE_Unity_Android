@@ -17,6 +17,8 @@ namespace SaltLine
         readonly Light[] practicals=new Light[8];
         readonly List<Mesh> mapMeshes=new List<Mesh>();
         ReflectionProbe localReflection;
+        GameObject detailReflections;
+        int reflectionTier=-1;
         readonly Dictionary<string,Material> materials=new Dictionary<string,Material>();
         void Awake() { Instance=this; }
         public void Build(int index)
@@ -30,6 +32,8 @@ namespace SaltLine
             }
             Array.Clear(practicals,0,practicals.Length);
             localReflection=null;
+            detailReflections=null;
+            reflectionTier=-1;
             Arena=Arenas.Load(index);Index=index;
             world=new GameObject("World_"+Arena.id+"_HighFidelity");
             world.transform.SetParent(transform,false);
@@ -262,6 +266,7 @@ namespace SaltLine
 
         public void ApplyLighting(bool high)
         {
+            int tier=GameSettings.Quality==GameSettings.CustomQuality?2:GameSettings.Quality;
             var sun=RenderSettings.sun;
             if(sun!=null)
             {
@@ -287,26 +292,68 @@ namespace SaltLine
                 lamp.color=high?Color.white:new Color(1f,.73f,.43f);
                 lamp.range=high?15f:13f;
                 lamp.intensity=high?3.6f:2.2f;
-                lamp.shadows=(i==0||i==5)?LightShadows.Soft:LightShadows.None;
+                bool castsShadow=i==0 || i==5 || (tier>=3 && i==2) || (tier==4 && i==7);
+                lamp.shadows=castsShadow?LightShadows.Soft:LightShadows.None;
                 lamp.shadowStrength=high?.78f:.52f;
             }
-            if(localReflection!=null)localReflection.boxProjection=high;
+            if(localReflection==null)return;
+            localReflection.boxProjection=high;
+            if(tier==reflectionTier)return;
+            int previousTier=reflectionTier;
+            reflectionTier=tier;
+            int resolution=tier==1?128:256;
+            bool needsCapture=localReflection.resolution!=resolution || previousTier==0;
+            localReflection.resolution=resolution;
+            localReflection.enabled=tier!=0;
+            if(previousTier>=0 && tier!=0 && needsCapture)localReflection.RenderProbe();
+
+            if(detailReflections!=null)
+            {
+                detailReflections.SetActive(false);
+                Destroy(detailReflections);
+                detailReflections=null;
+            }
+            if(tier<3)return;
+
+            detailReflections=new GameObject("Local Detail Reflections");
+            detailReflections.transform.SetParent(world.transform,false);
+            var offset=Index==1?new Vector3(-5f,2.4f,3f):new Vector3(-6f,2.8f,7f);
+            var bounds=new Vector3(Arena.width*.48f,9f,Arena.depth*.46f);
+            CreateReflectionProbe(detailReflections.transform,"Primary Materials",offset,bounds,tier==4?512:256,1);
+            if(tier==4)
+                CreateReflectionProbe(detailReflections.transform,"Secondary Materials",
+                    new Vector3(-offset.x,offset.y,-offset.z),bounds,256,1);
         }
 
         void AddAmbientReflection()
         {
-            var go=new GameObject("LocalRealtimeReflection_OnceOnAwake");
-            go.transform.SetParent(world.transform,false);
-            go.transform.localPosition=new Vector3(0,3.0f,0);
-            ReflectionProbe p=go.AddComponent<ReflectionProbe>();
-            localReflection=p;
-            p.mode=UnityEngine.Rendering.ReflectionProbeMode.Realtime;
-            p.refreshMode=UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
-            p.timeSlicingMode=UnityEngine.Rendering.ReflectionProbeTimeSlicingMode.IndividualFaces;
-            p.resolution=256;
-            p.size=new Vector3(Arena.width,13f,Arena.depth);
-            p.intensity=.8f;
+            localReflection=CreateReflectionProbe(world.transform,"LocalRealtimeReflection_OnceOnAwake",
+                new Vector3(0,3f,0),new Vector3(Arena.width,13f,Arena.depth),256,0);
         }
+
+        static ReflectionProbe CreateReflectionProbe(Transform parent,string label,Vector3 center,
+            Vector3 size,int resolution,int importance)
+        {
+            var go=new GameObject(label);
+            go.transform.SetParent(parent,false);
+            go.transform.localPosition=center;
+            var probe=go.AddComponent<ReflectionProbe>();
+            probe.mode=ReflectionProbeMode.Realtime;
+            probe.refreshMode=ReflectionProbeRefreshMode.OnAwake;
+            probe.timeSlicingMode=ReflectionProbeTimeSlicingMode.IndividualFaces;
+            probe.resolution=resolution;
+            probe.size=size;
+            probe.intensity=.8f;
+            probe.importance=importance;
+            probe.boxProjection=importance>0;
+            if(importance>0)
+            {
+                probe.blendDistance=3f;
+                probe.cullingMask&=~(1<<29);
+            }
+            return probe;
+        }
+
         void Place(string name,Vector3 pos,Vector3 scale,float yaw)
         {
             GameObject model=Resources.Load<GameObject>("Models/"+name);
