@@ -70,8 +70,8 @@ public static class SaltLineSetup
         var transport=managerGo.AddComponent<UnityTransport>();
         var manager=managerGo.AddComponent<NetworkManager>();
         manager.NetworkConfig.NetworkTransport=transport;
-        // Older clients do not have the third arena or the swept movement rules.
-        manager.NetworkConfig.ProtocolVersion=2;
+        // The seven-item inventory changes the replicated player state.
+        manager.NetworkConfig.ProtocolVersion=3;
         manager.NetworkConfig.PlayerPrefab=player;
         manager.NetworkConfig.TickRate=Rulebook.TickRate;
         manager.NetworkConfig.EnableSceneManagement=true;
@@ -295,7 +295,11 @@ public static class SaltLineSetup
         foreach(string path in Directory.GetFiles("Assets/Resources/Models","*.glb",SearchOption.AllDirectories))
         {
             string normalized=path.Replace('\\','/');
-            if(Path.GetFileName(normalized)=="operative.glb")
+            string modelName=Path.GetFileNameWithoutExtension(normalized);
+            bool originalActor=modelName=="operative";
+            bool loadoutActor=modelName=="ct-sas"||modelName=="t-phoenix";
+            bool animate=originalActor||loadoutActor||modelName=="butterfly";
+            if(animate)
             {
                 var importer=AssetImporter.GetAtPath(normalized);
                 var settings=new SerializedObject(importer);
@@ -308,13 +312,16 @@ public static class SaltLineSetup
             AssetDatabase.ImportAsset(normalized,ImportAssetOptions.ForceUpdate|ImportAssetOptions.ForceSynchronousImport);
             if(AssetDatabase.LoadAssetAtPath<GameObject>(normalized)==null)
                 throw new Exception("glTF model import failed: "+normalized);
-            if(Path.GetFileName(normalized)=="operative.glb")
+            if(animate)
             {
                 var actor=AssetDatabase.LoadAssetAtPath<GameObject>(normalized);
                 var motion=actor.GetComponentInChildren<Animation>();
-                if(motion==null||motion.GetClip("Idle")==null||motion.GetClip("Run")==null||
-                   motion.GetClip("Crouch")==null||motion.GetClip("Fire")==null)
-                    throw new InvalidOperationException("Operative animation import did not produce all four clips");
+                string[] required=originalActor?new[]{"Idle","Run","Crouch","Fire"}:loadoutActor?
+                    new[]{"rifle_idle","rifle_run_n","rifle_reload","pistol_shoot","knife_shoot"}:
+                    new[]{"butterfly_idle","butterfly_draw","butterfly_shoot"};
+                foreach(string clip in required)
+                    if(motion==null||motion.GetClip(clip)==null)
+                        throw new InvalidOperationException("Missing "+clip+" in "+normalized);
             }
             int count=0;
             foreach(var asset in AssetDatabase.LoadAllAssetsAtPath(normalized))
