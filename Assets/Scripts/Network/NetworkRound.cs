@@ -27,6 +27,7 @@ namespace SaltLine
         {
             if(!IsServer) return;
             ArenaIndex.Value=map;
+            Phase.Value=0;Tick.Value=0;Winner.Value=-1;
             WorldFactory.Instance?.Build(map);
         }
         public void StartMatch()

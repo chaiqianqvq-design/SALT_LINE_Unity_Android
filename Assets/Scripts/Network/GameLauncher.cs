@@ -19,19 +19,21 @@ namespace SaltLine
     [Serializable] public class RoomRecord
     {
         public string code,map,phase,hostName;
-        public int players,capacity;
+        public int players,capacity,protocol;
         public bool full;
         public RoomPlayer[] roster;
     }
     [Serializable] public class RoomPlayer { public string name; public bool host; }
     [Serializable] public class RoomList {public bool ok;public RoomRecord[] rooms;}
-    [Serializable] public class RoomRequest { public string name,map;public int capacity,port;public bool listed=true,confirmRoster=true; }
-    [Serializable] public class TokenRequest {public string name,token;}
+    [Serializable] public class RoomRequest { public string name,map;public int capacity,port,protocol;public bool listed=true,confirmRoster=true; }
+    [Serializable] public class TokenRequest {public string name,token;public int protocol;}
+    [Serializable] public class ApproveMemberRequest {public string token,member;}
     [Serializable] public class HostHeartbeat {public string token;public string[] connected;}
 
     // Service only manages room discovery/session tokens. Gameplay always runs on the host's Android/PC client.
     public sealed partial class GameLauncher : MonoBehaviour
     {
+        public const int NetworkProtocol=4;
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
         public string CoordinatorUrl="http://127.0.0.1:3001";
@@ -55,7 +57,7 @@ namespace SaltLine
         private float frameSampleSeconds;
         private int frameSampleCount, measuredFps;
         private static readonly int[] FrameRateOptions={30,60,90,120};
-        private static readonly string[] SettingsTabs={"画面","操控","声音"};
+        private static readonly string[] SettingsTabs={"画面","操作","声音"};
         private static readonly string[] QualityPresets={"极低","低","中","高","极高","自定义"};
         public bool GameplayOverlay => busy || reconnecting || showPause || showSettings || WaitingForMatch;
         private bool WaitingForMatch => !Practice && NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==0 && roomCode.Length>0;
@@ -102,12 +104,36 @@ namespace SaltLine
         }
         void ApproveConnection(NetworkManager.ConnectionApprovalRequest req, NetworkManager.ConnectionApprovalResponse response)
         {
-            response.Approved=manager.ConnectedClientsIds.Count<capacity;
+            response.Approved=req.ClientNetworkId==NetworkManager.ServerClientId;
             response.CreatePlayerObject=response.Approved;
-            if(!response.Approved)response.Reason="Room full (2-8)";
-            // TODO: verify session token against coordinator; presence checking is not anti-cheat security.
-            if(response.Approved&&req.Payload!=null)
-                RejoinState.RememberToken(req.ClientNetworkId,Encoding.UTF8.GetString(req.Payload));
+            if(response.Approved)return;
+            if(roomCode.Length==0 || roomToken.Length==0 || manager.ConnectedClientsIds.Count>=capacity ||
+                req.Payload==null || req.Payload.Length!=32)
+            {
+                response.Reason="房间暂不可加入";
+                return;
+            }
+            response.Pending=true;
+            StartCoroutine(VerifyRoomMember(req.ClientNetworkId,Encoding.UTF8.GetString(req.Payload),response));
+        }
+
+        IEnumerator VerifyRoomMember(ulong client,string token,NetworkManager.ConnectionApprovalResponse response)
+        {
+            string code=roomCode;
+            yield return Post($"/v1/rooms/{code}/approve",new ApproveMemberRequest{token=roomToken,member=token},reply=>
+            {
+                bool unique=true;
+                if(manager.IsServer)
+                    foreach(ulong connected in manager.ConnectedClientsIds)
+                        if(RejoinState.TryGetToken(connected,out string member) && member==token) {unique=false;break;}
+                bool allowed=reply!=null && reply.ok && code==roomCode && manager.IsServer && unique
+                    && manager.ConnectedClientsIds.Count<capacity;
+                response.Approved=allowed;
+                response.CreatePlayerObject=allowed;
+                if(allowed)RejoinState.RememberToken(client,token);
+                else response.Reason="房间验证失败，请重新加入";
+                response.Pending=false;
+            });
         }
         void ClientDisconnected(ulong clientId)
         {
@@ -193,7 +219,7 @@ namespace SaltLine
                 NetworkRound.Instance?.StartMatch();busy=false;status="单人训练";yield break;
             }
             bool registered=false;
-            var req=new RoomRequest{name=nameText,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed};
+            var req=new RoomRequest{name=nameText,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed,protocol=NetworkProtocol};
             yield return Post("/v1/rooms",req,reply=>{
                 if(reply==null||!reply.ok) return;
                 registered=true;
@@ -227,7 +253,7 @@ namespace SaltLine
         IEnumerator JoinRoutine(string code)
         {
             RoomReply found=null;
-            yield return Post($"/v1/rooms/{code}/join",new TokenRequest{name=nameText},reply=>found=reply);
+            yield return Post($"/v1/rooms/{code}/join",new TokenRequest{name=nameText,protocol=NetworkProtocol},reply=>found=reply);
             if(found==null||!found.ok)
             {
                 busy=false;
@@ -235,6 +261,7 @@ namespace SaltLine
                 status=found?.error switch
                 {
                     "room full"=>"房间已满",
+                    "incompatible version"=>"房间版本不兼容",
                     "room missing"=>"房间已关闭",
                     "round already started; resume only"=>"房间已开局",
                     _=>"未能加入房间，请重试"
@@ -637,6 +664,7 @@ namespace SaltLine
 
         void CloseSettings()
         {
+            showHudEditor=false;
             showSettings=false;
             PlayerPrefs.Save();
         }
@@ -669,6 +697,7 @@ namespace SaltLine
 
         void DrawControlSettings()
         {
+            if(MobileInput.Instance!=null && GUILayout.Button("编辑触控布局",primaryStyle))showHudEditor=true;
             float fov=Slider("垂直视野",GameSettings.FieldOfView,60f,90f);
             if(!Mathf.Approximately(fov,GameSettings.FieldOfView))GameSettings.FieldOfView=fov;
             float vertical=Slider("垂直视角灵敏度",GameSettings.VerticalTouch,.25f,3f);
