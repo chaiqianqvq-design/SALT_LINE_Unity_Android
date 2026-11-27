@@ -7,7 +7,7 @@ namespace SaltLine
     // Original procedural sound bank. All samples are synthesized once and played through a bounded pool.
     public sealed class CombatAudio : MonoBehaviour
     {
-        public enum Cue { Shot, Swing, Equip, Reload, Casing, Impact, Step }
+        public enum Cue { Shot, Swing, Equip, Reload, Step }
         const int SampleRate=24000;
         static CombatAudio instance;
         readonly Dictionary<int,AudioClip> clips=new Dictionary<int,AudioClip>();
@@ -133,6 +133,7 @@ namespace SaltLine
         static AudioClip BuildCue(Cue cue,int variant)
         {
             if(cue==Cue.Shot)return BuildShot(variant);
+            if(cue==Cue.Equip)return BuildEquip(Weapons.Get(variant).Kind);
             float length=cue==Cue.Step?.21f:.28f;
             var pcm=new float[Mathf.CeilToInt(SampleRate*length)];
             var random=new System.Random(711+(int)cue*23+variant);
@@ -166,6 +167,26 @@ namespace SaltLine
                 pcm[i]=Mathf.Clamp(value,-.8f,.8f)*window;
             }
             return CreateClip(cue+" "+variant,pcm);
+        }
+
+        static AudioClip BuildEquip(WeaponClass kind)
+        {
+            float weight=kind==WeaponClass.Sniper?1.15f:kind==WeaponClass.Rifle?1f:.77f;
+            int length=Mathf.CeilToInt(SampleRate*.24f*weight);
+            var pcm=new float[length];
+            var noise=new System.Random(500+(int)kind);
+            float cloth=0f;
+            for(int i=0;i<length;i++)
+            {
+                float t=i/(float)SampleRate;
+                cloth+=((float)noise.NextDouble()*2f-1f-cloth)*.055f;
+                float lift=Mathf.Sin(Mathf.PI*Mathf.Clamp01(t/(.16f*weight)));
+                float settle=t-.095f*weight;
+                float thump=settle>0f?Mathf.Sin(2*Mathf.PI*105f*settle)*
+                    Mathf.Clamp01(settle*250f)*Mathf.Exp(-settle*42f):0f;
+                pcm[i]=cloth*lift*.83f+thump*.30f*weight;
+            }
+            return CreateClip("Equip "+kind,pcm);
         }
 
         static AudioClip BuildShot(int variant)
