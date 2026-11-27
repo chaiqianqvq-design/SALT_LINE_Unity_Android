@@ -137,21 +137,21 @@ public static class SaltLineSetup
     {
         var lowRenderer=LoadOrCreateRenderer("SaltLineLightweightRenderer");
         ConfigureAmbientOcclusion(lowRenderer,true,"Low","Low","Depth",1.2f,.035f);
-        ConfigureQualityPreset(1,lowRenderer,2048,62f,2,2,4);
+        ConfigureQualityPreset(1,lowRenderer,1024,32f,2,2,4);
 
         var highRenderer=LoadOrCreateRenderer("SaltLineHighRenderer");
-        ConfigureAmbientOcclusion(highRenderer,false,"Medium","High","DepthNormals",2.2f,.065f);
-        ConfigureEnhancedPipeline(3,medium,highRenderer);
+        ConfigureAmbientOcclusion(highRenderer,true,"Medium","Medium","DepthNormals",1.55f,.060f);
+        ConfigureEnhancedPipeline(3,medium,highRenderer,2048,52f,3);
 
         var ultraRenderer=LoadOrCreateRenderer("SaltLineUltraRenderer");
-        ConfigureAmbientOcclusion(ultraRenderer,false,"High","High","DepthNormals",2.45f,.085f);
-        ConfigureEnhancedPipeline(4,medium,ultraRenderer);
-        ConfigureEnhancedPipeline(5,medium,ultraRenderer);
-        ConfigureEnhancedPipeline(6,medium,ultraRenderer);
+        ConfigureAmbientOcclusion(ultraRenderer,false,"High","High","DepthNormals",1.85f,.075f);
+        ConfigureEnhancedPipeline(4,medium,ultraRenderer,2048,58f,3);
+        ConfigureEnhancedPipeline(5,medium,ultraRenderer,2048,64f,4);
+        ConfigureEnhancedPipeline(6,medium,ultraRenderer,2048,72f,4);
     }
 
     static void ConfigureEnhancedPipeline(int index,UniversalRenderPipelineAsset medium,
-        UniversalRendererData renderer)
+        UniversalRendererData renderer,int shadowResolution,float shadowDistance,int cascades)
     {
         string path=QualityFolder+"/Preset"+index+".asset";
         var preset=ConfigurePipelineAsset(path,renderer,high:true);
@@ -163,6 +163,10 @@ public static class SaltLineSetup
         if(blend==null)throw new InvalidOperationException("URP reflection probe blending setting is missing");
         blend.boolValue=true;
         serialized.ApplyModifiedPropertiesWithoutUndo();
+        preset.mainLightShadowmapResolution=shadowResolution;
+        preset.additionalLightsShadowmapResolution=index>=4?2048:1024;
+        preset.shadowDistance=shadowDistance;
+        preset.shadowCascadeCount=cascades;
         EditorUtility.SetDirty(preset);
     }
 
@@ -222,12 +226,13 @@ public static class SaltLineSetup
         var boxReflections=serialized.FindProperty("m_ReflectionProbeBoxProjection");
         if(boxReflections!=null)boxReflections.boolValue=high;
         serialized.ApplyModifiedPropertiesWithoutUndo();
-        // This high preset defines the previous Android build's highest quality.
+        // Shared mobile defaults; the presets override their own shadow budgets.
         urp.renderScale=1.0f;
         urp.msaaSampleCount=4;
-        urp.mainLightShadowmapResolution=4096;
+        urp.mainLightShadowmapResolution=2048;
+        urp.additionalLightsShadowmapResolution=1024;
         urp.shadowCascadeCount=4;
-        urp.shadowDistance=110f;
+        urp.shadowDistance=58f;
         urp.maxAdditionalLightsCount=8;
         urp.supportsHDR=true;
         urp.supportsCameraDepthTexture=true;
@@ -235,8 +240,9 @@ public static class SaltLineSetup
         urp.useSRPBatcher=true;
         if(high)
         {
-            urp.mainLightShadowmapResolution=8192;
-            urp.shadowDistance=132f;
+            urp.mainLightShadowmapResolution=2048;
+            urp.shadowCascadeCount=2;
+            urp.shadowDistance=44f;
         }
         EditorUtility.SetDirty(urp);
         return urp;
@@ -457,11 +463,11 @@ public static class SaltLineSetup
         bloom.threshold.Override(high?1.28f:1.55f);
         bloom.scatter.Override(.52f);
         if(!profile.TryGet<ColorAdjustments>(out var cc))cc=profile.Add<ColorAdjustments>(true);
-        cc.postExposure.Override(high?.11f:.08f);
-        cc.contrast.Override(high?19f:10f);
-        cc.saturation.Override(-3f);
+        cc.postExposure.Override(high?.26f:.16f);
+        cc.contrast.Override(high?11f:5f);
+        cc.saturation.Override(high?12f:6f);
         if(!profile.TryGet<Vignette>(out var vignette))vignette=profile.Add<Vignette>(true);
-        vignette.intensity.Override(high?.10f:.06f);
+        vignette.intensity.Override(high?.06f:.03f);
         vignette.smoothness.Override(.25f);
         EditorUtility.SetDirty(profile);
         var obj=new GameObject(sceneObject);
