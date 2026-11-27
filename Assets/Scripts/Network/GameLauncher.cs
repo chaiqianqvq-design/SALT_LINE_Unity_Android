@@ -482,7 +482,8 @@ namespace SaltLine
             var state=local.State;
             Rect health=new Rect(18,17,193,75);
             Fill(health,new Color(Panel.r,Panel.g,Panel.b,.87f));
-            GUI.Label(new Rect(31,24,178,30),$"生命  {state.hp:00}",sectionStyle);
+            string team=local.IsCt?"CT":"T";
+            GUI.Label(new Rect(31,24,178,30),$"{team}  ·  生命 {state.hp:00}",sectionStyle);
             Rect track=new Rect(32,69,164,5);
             Fill(track,Card);
             Fill(new Rect(track.x,track.y,track.width*state.hp*.01f,track.height),
@@ -500,11 +501,13 @@ namespace SaltLine
                 GUI.Label(new Rect(score.x+15,score.y+42,188,25),detail,captionStyle);
             }
 
+            var weapon=Weapons.Get(state.weapon);
             Rect ammo=new Rect(w-207,h*.176f,189,66);
             Fill(ammo,new Color(Panel.r,Panel.g,Panel.b,.87f));
             GUI.Label(new Rect(ammo.x+12,ammo.y+4,ammo.width-24,27),
-                state.reloadUntil>state.tick?"换弹中":state.weapon==0?"DL-24":"AWM",captionStyle);
-            GUI.Label(new Rect(ammo.x+11,ammo.y+28,ammo.width-22,35),$"{state.Ammo:00}  /  {state.Reserve}",sectionStyle);
+                state.reloadUntil>state.tick?"换弹中":weapon.Name,captionStyle);
+            GUI.Label(new Rect(ammo.x+11,ammo.y+28,ammo.width-22,35),
+                weapon.Melee?"近战":$"{state.Ammo:00}  /  {state.Reserve}",sectionStyle);
 
             if(state.hp==0)return;
             float cx=aimPoint.x,cy=aimPoint.y;
