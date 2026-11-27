@@ -55,6 +55,7 @@ namespace SaltLine
         private bool showOnline,wasListening,lightingHigh;
         private GUISkin menuSkin;
         private GUIStyle titleStyle, sectionStyle, primaryStyle, selectedStyle, captionStyle;
+        private GUIStyle combatNumber,combatSmall,combatCenter;
         private readonly List<Texture2D> uiTextures=new List<Texture2D>();
         private Volume highGrade;
         private float frameSampleSeconds;
@@ -606,38 +607,65 @@ namespace SaltLine
 
         void DrawCombatHud(float w,float h,NetworkFpsActor local,Vector2 aimPoint)
         {
+            EnsureCombatStyles();
             var state=local.State;
-            Rect health=new Rect(18,17,193,75);
-            Fill(health,new Color(Panel.r,Panel.g,Panel.b,.87f));
-            string team=local.IsCt?"CT":"T";
-            GUI.Label(new Rect(31,24,178,30),$"{team}  ·  生命 {state.hp:00}",sectionStyle);
-            Rect track=new Rect(32,69,164,5);
-            Fill(track,Card);
-            Fill(new Rect(track.x,track.y,track.width*state.hp*.01f,track.height),
-                state.hp>25?Accent:new Color(.98f,.37f,.29f));
+            Color team=local.IsCt?new Color(.46f,.77f,.86f):Accent;
+            Color vital=state.hp<=25?new Color(1f,.42f,.31f):team;
+            const float padding=18f, panelHeight=57f;
+            var health=new Rect(padding,h-panelHeight-14f,159f,panelHeight);
+            DrawCombatPanel(health,vital);
+            Fill(new Rect(health.x+12,health.y+20,14,4),vital);
+            Fill(new Rect(health.x+17,health.y+15,4,14),vital);
+            GUI.Label(new Rect(health.x+34,health.y+2,76,37),state.hp.ToString(),combatNumber);
+            GUI.Label(new Rect(health.xMax-45,health.y+11,36,25),"生命",combatSmall);
+            var healthTrack=new Rect(health.x+12,health.yMax-12,health.width-24,4);
+            Fill(healthTrack,Card);
+            Fill(new Rect(healthTrack.x,healthTrack.y,healthTrack.width*Mathf.Clamp01(state.hp/100f),4),vital);
 
-            Rect score=new Rect((w-224)*.5f,17,224,75);
-            Fill(score,new Color(Panel.r,Panel.g,Panel.b,.87f));
             var round=NetworkRound.Instance;
-            if(round!=null)
-            {
-                string clock=round.Phase.Value==0?"待开局":round.Phase.Value==2?"对局结束":
-                    $"{round.SecondsLeft/60:00}:{round.SecondsLeft%60:00}";
-                GUI.Label(new Rect(score.x+14,score.y+5,200,34),clock,sectionStyle);
-                string detail=round.Phase.Value==0&&!Practice?$"房间 {roomCode}":$"击杀 {state.kills}   阵亡 {state.deaths}";
-                GUI.Label(new Rect(score.x+15,score.y+42,188,25),detail,captionStyle);
-            }
+            float rowWidth=267f;
+            var statusArea=new Rect((w-rowWidth)*.5f,16f,rowWidth,42f);
+            DrawCombatPanel(statusArea,team);
+            string time=round==null?"--:--":round.Phase.Value==2?"对局结束":
+                $"{round.SecondsLeft/60:00}:{round.SecondsLeft%60:00}";
+            GUI.Label(new Rect(statusArea.x+72,statusArea.y,123,39),time,combatCenter);
+            GUI.Label(new Rect(statusArea.x+8,statusArea.y+1,79,37),$"击杀 {state.kills}",combatSmall);
+            GUI.Label(new Rect(statusArea.xMax-74,statusArea.y+1,66,37),$"阵亡 {state.deaths}",combatSmall);
+            Fill(new Rect(statusArea.x+72,statusArea.y+10,1,22),Card);
+            Fill(new Rect(statusArea.xMax-72,statusArea.y+10,1,22),Card);
 
             var weapon=Weapons.Get(state.weapon);
             if(gamePing>0)
-                GUI.Label(new Rect(w-170,70,150,25),$"直连 {Mathf.RoundToInt(gamePing)} ms",captionStyle);
+                GUI.Label(new Rect(w-167,65,145,25),$"直连 {Mathf.RoundToInt(gamePing)} ms",rightValueStyle);
 
-            Rect ammo=new Rect(w-207,h*.176f,189,66);
-            Fill(ammo,new Color(Panel.r,Panel.g,Panel.b,.87f));
-            GUI.Label(new Rect(ammo.x+12,ammo.y+4,ammo.width-24,27),
-                state.reloadUntil>state.tick?"换弹中":weapon.Name,captionStyle);
-            GUI.Label(new Rect(ammo.x+11,ammo.y+28,ammo.width-22,35),
-                weapon.Melee?"近战":$"{state.Ammo:00}  /  {state.Reserve}",sectionStyle);
+            // Keep the default right-side reload button and the centered switch bar reachable.
+            float rightInset=Application.isMobilePlatform?Mathf.Max(118f,h*.21f):padding;
+            float left=w-rightInset-179f;
+            float ammoY=h-panelHeight-14f;
+            if(Application.isMobilePlatform && left<w*.5f+.26f*h)
+            {
+                left=w-padding-179f;
+                ammoY=h*.56f;
+            }
+            var ammo=new Rect(left,ammoY,179f,panelHeight);
+            DrawCombatPanel(ammo,team);
+            bool reloading=!weapon.Melee && state.reloadUntil>state.tick;
+            if(weapon.Melee)
+            {
+                GUI.Label(new Rect(ammo.x+11,ammo.y+2,155,29),weapon.Name,combatSmall);
+                GUI.Label(new Rect(ammo.x+11,ammo.y+28,155,24),"近战",captionStyle);
+            }
+            else
+            {
+                GUI.Label(new Rect(ammo.x+10,ammo.y-1,73,36),state.Ammo.ToString("00"),combatNumber);
+                GUI.Label(new Rect(ammo.x+77,ammo.y+3,85,32),$"/  {state.Reserve}",combatSmall);
+                GUI.Label(new Rect(ammo.x+11,ammo.y+31,156,24),reloading?"换弹中":weapon.Name,captionStyle);
+                if(reloading)
+                {
+                    float progress=1f-(state.reloadUntil-state.tick)/(float)Mathf.Max(1,weapon.ReloadTicks);
+                    Fill(new Rect(ammo.x+9,ammo.yMax-4,(ammo.width-18)*Mathf.Clamp01(progress),2),team);
+                }
+            }
 
             if(state.hp==0)return;
             float cx=aimPoint.x,cy=aimPoint.y;
@@ -647,6 +675,20 @@ namespace SaltLine
             Fill(new Rect(cx+5,cy-1,7,2),color);
             Fill(new Rect(cx-1,cy-12,2,7),color);
             Fill(new Rect(cx-1,cy+5,2,7),color);
+        }
+
+        void EnsureCombatStyles()
+        {
+            if(combatNumber!=null)return;
+            combatNumber=new GUIStyle(sectionStyle){fontSize=33,fontStyle=FontStyle.Bold,wordWrap=false};
+            combatSmall=new GUIStyle(menuSkin.label){fontSize=17,alignment=TextAnchor.MiddleLeft,wordWrap=false};
+            combatCenter=new GUIStyle(sectionStyle){fontSize=24,alignment=TextAnchor.MiddleCenter,wordWrap=false};
+        }
+
+        void DrawCombatPanel(Rect area,Color accent)
+        {
+            Fill(area,new Color(Panel.r,Panel.g,Panel.b,.86f));
+            Fill(new Rect(area.x,area.y,3,area.height),accent);
         }
 
         static void Fill(Rect rect,Color color)
