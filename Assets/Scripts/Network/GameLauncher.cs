@@ -555,18 +555,22 @@ namespace SaltLine
             if(manager==null)return;
             Matrix4x4 oldMatrix=GUI.matrix;
             GUISkin oldSkin=GUI.skin;
+            int oldDepth=GUI.depth;
+            GUI.depth=0;
             if(menuSkin==null)CreateMenuStyles(oldSkin);
             Rect safe=Screen.safeArea;
             float scale=Mathf.Min(safe.height/720f,safe.width/700f);
-            if(scale<=0f)return;
+            if(scale<=0f){GUI.depth=oldDepth;return;}
             GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x,Screen.height-safe.yMax,0),Quaternion.identity,new Vector3(scale,scale,1));
             GUI.skin=menuSkin;
             var aimPoint=new Vector2((Screen.width*.5f-safe.xMin)/scale,(safe.yMax-Screen.height*.5f)/scale);
-            try {DrawInterface(safe.width/scale,safe.height/scale,aimPoint);}
-            finally {GUI.matrix=oldMatrix;GUI.skin=oldSkin;}
+            var viewport=new Rect(-safe.xMin/scale,(safe.yMax-Screen.height)/scale,
+                Screen.width/scale,Screen.height/scale);
+            try {DrawInterface(safe.width/scale,safe.height/scale,aimPoint,viewport);}
+            finally {GUI.matrix=oldMatrix;GUI.skin=oldSkin;GUI.depth=oldDepth;}
         }
 
-        void DrawInterface(float w,float h,Vector2 aimPoint)
+        void DrawInterface(float w,float h,Vector2 aimPoint,Rect viewport)
         {
             bool inGame=manager.IsListening;
             var local=inGame?FindLocal():null;
@@ -606,6 +610,7 @@ namespace SaltLine
                 DrawReadyRoom(w,h);
                 return;
             }
+            if(local.ScopedView && local.State.hp>0)DrawScope(viewport,aimPoint);
             DrawCombatHud(w,h,local,aimPoint);
             if(GUI.Button(new Rect(w-109,17,91,46),"菜单"))TogglePause();
         }
@@ -614,7 +619,6 @@ namespace SaltLine
         {
             EnsureCombatStyles();
             var state=local.State;
-            if(local.ScopedView && state.hp>0)DrawScope(w,h,aimPoint);
             Color team=local.IsCt?new Color(.46f,.77f,.86f):Accent;
             Color vital=state.hp<=25?new Color(1f,.42f,.31f):team;
             const float padding=18f, panelHeight=57f;
@@ -648,7 +652,7 @@ namespace SaltLine
             float ammoY=h-panelHeight-14f;
             if(Application.isMobilePlatform)
             {
-                left-=Mathf.Min(h*.31f,w*.20f);
+                left-=Mathf.Min(h*.39f,w*.23f);
                 ammoY-=h*.19f;
             }
             var ammo=new Rect(left,ammoY,179f,panelHeight);
@@ -682,7 +686,7 @@ namespace SaltLine
             Fill(new Rect(cx-1,cy+gap,2,7),color);
         }
 
-        void DrawScope(float w,float h,Vector2 point)
+        void DrawScope(Rect viewport,Vector2 point)
         {
             if(Event.current.type!=EventType.Repaint)return;
             if(scopeMask==null)
@@ -695,22 +699,22 @@ namespace SaltLine
                 for(int x=0;x<size;x++)
                 {
                     float radius=new Vector2((x+.5f)*2/size-1f,(y+.5f)*2/size-1f).magnitude;
-                    byte alpha=(byte)Mathf.RoundToInt(255*Mathf.InverseLerp(.92f,.995f,radius));
-                    pixels[y*size+x]=new Color32(6,9,12,alpha);
+                    byte alpha=(byte)Mathf.RoundToInt(255*Mathf.InverseLerp(.93f,.98f,radius));
+                    pixels[y*size+x]=new Color32(0,0,0,alpha);
                 }
                 scopeMask.SetPixels32(pixels);
                 scopeMask.Apply(false,true);
             }
-            float radiusInUi=Mathf.Min(w,h)*.46f;
-            float left=point.x-radiusInUi,top=point.y-radiusInUi;
-            float diameter=2*radiusInUi;
-            float right=left+diameter,bottom=top+diameter;
-            var shade=new Color32(6,9,12,255);
-            Fill(new Rect(0,0,w,top),shade);
-            Fill(new Rect(0,bottom,w,h-bottom),shade);
-            Fill(new Rect(0,top,left,diameter),shade);
-            Fill(new Rect(right,top,w-right,diameter),shade);
-            GUI.DrawTexture(new Rect(left,top,diameter,diameter),scopeMask);
+            float radiusInUi=Mathf.Min(viewport.width,viewport.height)*.46f;
+            float diameter=2f*radiusInUi;
+            var previous=GUI.color;
+            GUI.color=Color.white;
+            // Clamp samples past the circle texture to opaque black across the full viewport.
+            GUI.DrawTextureWithTexCoords(viewport,scopeMask,new Rect(
+                (viewport.x-point.x+radiusInUi)/diameter,
+                (point.y+radiusInUi-viewport.yMax)/diameter,
+                viewport.width/diameter,viewport.height/diameter));
+            GUI.color=previous;
             var hair=new Color(0f,0f,0f,.92f);
             Fill(new Rect(point.x-radiusInUi*.91f,point.y-1,diameter*.91f,2),hair);
             Fill(new Rect(point.x-1,point.y-radiusInUi*.91f,2,diameter*.91f),hair);

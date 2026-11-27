@@ -54,6 +54,7 @@ namespace SaltLine
             public Vector3 HipPosition;
             public Vector3 AimPosition;
             public Quaternion HipRotation;
+            public Quaternion AimRotation;
             public Bounds Bounds;
             public Animation Motion;
             public Transform Action,Magazine;
@@ -228,8 +229,7 @@ namespace SaltLine
             }
             var active=viewWeapons[shownWeapon];
             ScopedView=spec.Kind==WeaponClass.Sniper && ads>.82f;
-            IronSightView=!spec.Melee && spec.Kind!=WeaponClass.Sniper && active!=null &&
-                ads>.92f && wallWeight<.18f;
+            IronSightView=false;
             if(weaponCam.enabled==ScopedView)weaponCam.enabled=!ScopedView;
             hudBloom=Mathf.MoveTowards(hudBloom,0f,dt*BloomRecoveryPerSecond);
             float cone=SpreadAngle(spec,current,aiming,speed,hudBloom);
@@ -244,7 +244,7 @@ namespace SaltLine
             switchWeight=Mathf.MoveTowards(switchWeight,0,dt*5.5f);
             float equipDip=Mathf.SmoothStep(0f,1f,switchWeight);
             Vector3 bob=new Vector3(Mathf.Sin(stridePhase),Mathf.Cos(2f*stridePhase),0)*
-                (.016f*weaponMotion*(1f-.83f*ads));
+                (.016f*weaponMotion*(1f-ads));
             float reloadPhase=current.reloadUntil>current.tick && spec.ReloadTicks>0
                 ?1f-(current.reloadUntil-current.tick)/(float)spec.ReloadTicks:0f;
             float lower=ActionEnvelope(reloadPhase,.22f,.72f);
@@ -269,14 +269,14 @@ namespace SaltLine
             float direction=spec.Model=="karambit-sapphire"?-1f:1f;
             float wrist=spec.Model=="butterfly"?.38f:1f;
             Vector3 pose=Vector3.Lerp(active.HipPosition,active.AimPosition,ads)+bob;
-            float sightSway=1f-.86f*ads;
+            float sightSway=1f-ads;
             pose+=new Vector3(wrist*direction*(.027f*preparation-.115f*sweep)-weaponSway.x*.002f*sightSway,
                 landing*sightSway-.15f*equipDip-.105f*lower+.052f*wrist*sweep,-spec.Kick*recoil+.10f*wrist*sweep);
             var actionRotation=Quaternion.Euler(20f*lower+20f*equipDip-weaponSway.y*.82f*sightSway+
                     wrist*(12f*preparation-20f*sweep),
                 direction*wrist*(49f*sweep-17f*preparation)-weaponSway.x*.6f*sightSway,
                 -15f*lower+wrist*direction*(9f*preparation-24f*sweep));
-            actionRotation*=Quaternion.Slerp(active.HipRotation,Quaternion.identity,ads);
+            actionRotation*=Quaternion.Slerp(active.HipRotation,active.AimRotation,ads);
             Bounds bounds=RotatedBounds(active.Bounds,actionRotation);
             float clearance=WeaponClearance(bounds,pose);
             float compression=Mathf.InverseLerp(.015f,Mathf.Max(.19f,pose.z+bounds.max.z)*.70f,clearance);
@@ -289,6 +289,7 @@ namespace SaltLine
                 -Vector3.forward*Mathf.Min(wallRetraction,travel);
             finalPose.z=Mathf.Max(finalPose.z,weaponCam.nearClipPlane+.026f-finalBounds.min.z);
             active.Model.transform.SetLocalPositionAndRotation(finalPose,finalRotation);
+            IronSightView=!spec.Melee && spec.Kind!=WeaponClass.Sniper && ads>.97f && wallWeight<.065f;
             bool alive=current.hp>0;
             if(active.Model.activeSelf!=alive)active.Model.SetActive(alive);
         }
@@ -468,7 +469,8 @@ namespace SaltLine
                 if(child.name=="clip")magazine=child;
             }
             var bounds=new Bounds(Vector3.zero,Vector3.zero);
-            foreach(var renderer in model.GetComponentsInChildren<Renderer>())
+            var renderers=model.GetComponentsInChildren<Renderer>();
+            foreach(var renderer in renderers)
             {
                 renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
                 var local=renderer.localBounds;
@@ -492,9 +494,23 @@ namespace SaltLine
             var hip=new Vector3(pistol?.19f:.26f,pistol?-.21f:-.24f,depth);
             var hipRotation=spec.Melee?Quaternion.identity:Quaternion.Euler(-4f,pistol?-6f:-12f,-5f);
             var aim=new Vector3(-bounds.center.x,-(bounds.max.y+.008f),depth+.06f);
+            var aimRotation=Quaternion.identity;
+            if(renderers.Length>0 && FindIronSights(spec.Model,out var rear,out var front))
+            {
+                // Sampled from the imported weapon meshes. glTFast mirrors local X on import.
+                Transform mesh=renderers[0].transform;
+                rear=holder.transform.InverseTransformPoint(mesh.TransformPoint(rear));
+                front=holder.transform.InverseTransformPoint(mesh.TransformPoint(front));
+                aimRotation=Quaternion.FromToRotation(front-rear,Vector3.forward);
+                Vector3 sight=aimRotation*rear;
+                Bounds aligned=RotatedBounds(bounds,aimRotation);
+                float aimDepth=Mathf.Max(.46f-aligned.min.z,.72f-sight.z);
+                aim=new Vector3(-sight.x,-sight.y,aimDepth);
+            }
             holder.SetActive(false);
             return new ViewWeapon {
-                Model=holder,HipPosition=hip,AimPosition=aim,HipRotation=hipRotation,Bounds=bounds,Motion=motion,
+                Model=holder,HipPosition=hip,AimPosition=aim,HipRotation=hipRotation,AimRotation=aimRotation,
+                Bounds=bounds,Motion=motion,
                 Action=action,Magazine=magazine,
                 ActionRest=action==null?Vector3.zero:action.localPosition,
                 MagazineRest=magazine==null?Vector3.zero:magazine.localPosition,
@@ -502,6 +518,28 @@ namespace SaltLine
                 MagazineDirection=magazine==null?Vector3.zero:magazine.parent.InverseTransformVector(-holder.transform.up)
             };
         }
+        static bool FindIronSights(string model,out Vector3 rear,out Vector3 front)
+        {
+            switch(model)
+            {
+                case "ak47-vulcan":
+                    rear=new Vector3(0f,.097f,.235f);
+                    front=new Vector3(0f,.099f,.620f);
+                    return true;
+                case "m4a1-printstream":
+                    rear=new Vector3(0f,.192f,.029f);
+                    front=new Vector3(0f,.186f,.452f);
+                    return true;
+                case "deagle-printstream":
+                    rear=new Vector3(.001f,.104f,-.020f);
+                    front=new Vector3(.001f,.112f,.215f);
+                    return true;
+                default:
+                    rear=front=Vector3.zero;
+                    return false;
+            }
+        }
+
         void FixedUpdate()
         {
             if(!IsSpawned || WorldFactory.Instance==null || WorldFactory.Instance.Arena==null) return;
