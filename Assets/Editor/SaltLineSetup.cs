@@ -16,6 +16,7 @@ public static class SaltLineSetup
     const string ScenePath="Assets/Scenes/SaltLine.unity";
     const string PlayerPrefabPath="Assets/Resources/Prefabs/NetworkPlayer.prefab";
     const string UrpPath="Assets/Settings/SaltLineURP.asset";
+    const string HighUrpPath="Assets/Settings/SaltLineURPHigh.asset";
     const string VolumePath="Assets/Settings/SaltLineHighFidelityVolume.asset";
     [MenuItem("SALT LINE/1. Generate URP and scene")]
     public static void Generate()
@@ -45,7 +46,8 @@ public static class SaltLineSetup
         c.transform.position=new Vector3(-13f,14f,-20f);
         c.transform.LookAt(Vector3.zero);
         ConfigureCamera(c);
-        CreateGlobalVolume();
+        CreateGlobalVolume(VolumePath,"Medium_ColorGrading",10,false);
+        CreateGlobalVolume("Assets/Settings/SaltLineHighContrastVolume.asset","High_ColorGrading",20,true);
         // Runtime maps use exponential-squared fog; retain that variant in the player.
         RenderSettings.fog=true;
         RenderSettings.fogMode=FogMode.ExponentialSquared;
@@ -80,11 +82,11 @@ public static class SaltLineSetup
         PlayerSettings.defaultInterfaceOrientation=UIOrientation.LandscapeLeft;
         PlayerSettings.colorSpace=ColorSpace.Linear;
         QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
-        QualitySettings.lodBias=2f;
         QualitySettings.globalTextureMipmapLimit=0; // Native resolution, no quality downgrade.
         PlayerSettings.MTRendering=true;
         PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel26;
         PlayerSettings.Android.targetArchitectures=AndroidArchitecture.ARM64;
+        PlayerSettings.Android.optimizedFramePacing=true;
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android,ScriptingImplementation.IL2CPP);
         PlayerSettings.Android.forceInternetPermission=true;
         PlayerSettings.insecureHttpOption=InsecureHttpOption.AlwaysAllowed; // dev HTTP only; production should use HTTPS
@@ -100,11 +102,31 @@ public static class SaltLineSetup
             renderer=ScriptableObject.CreateInstance<UniversalRendererData>();
             AssetDatabase.CreateAsset(renderer,"Assets/Settings/SaltLineRenderer.asset");
         }
-        var urp=AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(UrpPath);
+        var urp=ConfigurePipelineAsset(UrpPath,renderer,high:false);
+        var highUrp=ConfigurePipelineAsset(HighUrpPath,renderer,high:true);
+        SetupSsaoFeature(renderer);
+        GraphicsSettings.defaultRenderPipeline=urp;
+        int activeQuality=QualitySettings.GetQualityLevel();
+        int highest=QualitySettings.names.Length-1;
+        if(highest<1)throw new InvalidOperationException("SALT LINE requires two Unity quality levels");
+        for(int i=0;i<=highest;i++)
+        {
+            QualitySettings.SetQualityLevel(i,false);
+            QualitySettings.renderPipeline=i==highest?highUrp:urp;
+            QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
+            QualitySettings.globalTextureMipmapLimit=0;
+            QualitySettings.lodBias=i==highest?2.5f:2f;
+            QualitySettings.vSyncCount=0;
+        }
+        QualitySettings.SetQualityLevel(activeQuality,false);
+    }
+    static UniversalRenderPipelineAsset ConfigurePipelineAsset(string path,UniversalRendererData renderer,bool high)
+    {
+        var urp=AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(path);
         if(urp==null)
         {
             urp=UniversalRenderPipelineAsset.Create(renderer);
-            AssetDatabase.CreateAsset(urp,UrpPath);
+            AssetDatabase.CreateAsset(urp,path);
         }
         var serialized=new SerializedObject(urp);
         var list=serialized.FindProperty("m_RendererDataList");
@@ -113,7 +135,7 @@ public static class SaltLineSetup
         list.GetArrayElementAtIndex(0).objectReferenceValue=renderer;
         serialized.FindProperty("m_DefaultRendererIndex").intValue=0;
         serialized.ApplyModifiedPropertiesWithoutUndo();
-        // High-fidelity-first URP configuration. No dynamic resolution / deliberate texture reduction.
+        // Preserve v0.2 as Medium and reserve supersampling for High.
         urp.renderScale=1.0f;
         urp.msaaSampleCount=4;
         urp.mainLightShadowmapResolution=4096;
@@ -122,21 +144,16 @@ public static class SaltLineSetup
         urp.maxAdditionalLightsCount=8;
         urp.supportsHDR=true;
         urp.supportsCameraDepthTexture=true;
-        // Opaque texture + MSAA can disable anti-aliasing on some mobile GPUs; not required here.
         urp.supportsCameraOpaqueTexture=false;
         urp.useSRPBatcher=true;
-        EditorUtility.SetDirty(urp);
-        SetupSsaoFeature(renderer);
-        GraphicsSettings.defaultRenderPipeline=urp;
-        int activeQuality=QualitySettings.GetQualityLevel();
-        for(int i=0;i<QualitySettings.names.Length;i++)
+        if(high)
         {
-            QualitySettings.SetQualityLevel(i,false);
-            QualitySettings.renderPipeline=urp;
-            QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
-            QualitySettings.globalTextureMipmapLimit=0;
+            urp.renderScale=1.15f;
+            urp.mainLightShadowmapResolution=8192;
+            urp.shadowDistance=132f;
         }
-        QualitySettings.SetQualityLevel(activeQuality,false);
+        EditorUtility.SetDirty(urp);
+        return urp;
     }
     // Runtime Shader.Find calls are invisible to the build's dependency collector.
     // Persist the actual materials/keywords in Resources so Android keeps their variants.
@@ -206,9 +223,27 @@ public static class SaltLineSetup
         foreach(string path in Directory.GetFiles("Assets/Resources/Models","*.glb",SearchOption.AllDirectories))
         {
             string normalized=path.Replace('\\','/');
+            if(Path.GetFileName(normalized)=="operative.glb")
+            {
+                var importer=AssetImporter.GetAtPath(normalized);
+                var settings=new SerializedObject(importer);
+                var animation=settings.FindProperty("importSettings.animationMethod");
+                if(animation==null)throw new InvalidOperationException("glTFast animation import setting is missing");
+                animation.intValue=(int)GLTFast.AnimationMethod.Legacy;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                AssetDatabase.WriteImportSettingsIfDirty(normalized);
+            }
             AssetDatabase.ImportAsset(normalized,ImportAssetOptions.ForceUpdate|ImportAssetOptions.ForceSynchronousImport);
             if(AssetDatabase.LoadAssetAtPath<GameObject>(normalized)==null)
                 throw new Exception("glTF model import failed: "+normalized);
+            if(Path.GetFileName(normalized)=="operative.glb")
+            {
+                var actor=AssetDatabase.LoadAssetAtPath<GameObject>(normalized);
+                var motion=actor.GetComponentInChildren<Animation>();
+                if(motion==null||motion.GetClip("Idle")==null||motion.GetClip("Run")==null||
+                   motion.GetClip("Crouch")==null||motion.GetClip("Fire")==null)
+                    throw new InvalidOperationException("Operative animation import did not produce all four clips");
+            }
             int count=0;
             foreach(var asset in AssetDatabase.LoadAllAssetsAtPath(normalized))
             {
@@ -252,31 +287,31 @@ public static class SaltLineSetup
         if(d==null)d=c.gameObject.AddComponent<UniversalAdditionalCameraData>();
         d.renderPostProcessing=true;
     }
-    static void CreateGlobalVolume()
+    static void CreateGlobalVolume(string path,string sceneObject,int priority,bool high)
     {
-        VolumeProfile profile=AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumePath);
+        VolumeProfile profile=AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
         if(profile==null)
         {
             profile=ScriptableObject.CreateInstance<VolumeProfile>();
-            AssetDatabase.CreateAsset(profile,VolumePath);
+            AssetDatabase.CreateAsset(profile,path);
         }
         if(!profile.TryGet<Tonemapping>(out var tone))tone=profile.Add<Tonemapping>(true);
         tone.mode.Override(TonemappingMode.ACES);
         if(!profile.TryGet<Bloom>(out var bloom))bloom=profile.Add<Bloom>(true);
-        bloom.intensity.Override(.20f);
-        bloom.threshold.Override(1.35f);
+        bloom.intensity.Override(high?.29f:.20f);
+        bloom.threshold.Override(high?1.25f:1.35f);
         bloom.scatter.Override(.52f);
         if(!profile.TryGet<ColorAdjustments>(out var cc))cc=profile.Add<ColorAdjustments>(true);
-        cc.postExposure.Override(.08f);
-        cc.contrast.Override(10f);
+        cc.postExposure.Override(high?.18f:.08f);
+        cc.contrast.Override(high?23f:10f);
         cc.saturation.Override(-3f);
         if(!profile.TryGet<Vignette>(out var vignette))vignette=profile.Add<Vignette>(true);
         vignette.intensity.Override(.12f);
         vignette.smoothness.Override(.25f);
         EditorUtility.SetDirty(profile);
-        var obj=new GameObject("HighFidelity_ColorGrading");
+        var obj=new GameObject(sceneObject);
         var volume=obj.AddComponent<Volume>();
-        volume.isGlobal=true;volume.priority=10;
+        volume.isGlobal=true;volume.priority=priority;volume.weight=high?0f:1f;
         volume.sharedProfile=profile;
     }
     static void SetupSsaoFeature(UniversalRendererData renderer)
