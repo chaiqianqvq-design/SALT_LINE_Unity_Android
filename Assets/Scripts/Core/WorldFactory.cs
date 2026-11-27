@@ -77,9 +77,9 @@ namespace SaltLine
             }
             AddAmbientReflection();
             RenderSettings.ambientMode=AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor=new Color(.41f,.50f,.60f);
-            RenderSettings.ambientEquatorColor=new Color(.24f,.28f,.34f);
-            RenderSettings.ambientGroundColor=index==2?new Color(.23f,.18f,.12f):new Color(.11f,.14f,.18f);
+            RenderSettings.ambientSkyColor=new Color(.53f,.64f,.76f);
+            RenderSettings.ambientEquatorColor=new Color(.34f,.39f,.47f);
+            RenderSettings.ambientGroundColor=index==2?new Color(.32f,.25f,.17f):new Color(.22f,.25f,.31f);
             RenderSettings.fog=true;
             RenderSettings.fogMode=FogMode.ExponentialSquared;
             RenderSettings.fogColor=index==2?new Color(.54f,.48f,.40f):index==1
@@ -274,8 +274,8 @@ namespace SaltLine
             {
                 sun.transform.rotation=Index==2?Quaternion.Euler(39f,31f,0):Index==1
                     ?Quaternion.Euler(21f,-69f,0):Quaternion.Euler(52f,-34f,0);
-                sun.intensity=high?2.40f:1.7f;
-                sun.shadowStrength=high?1f:.92f;
+                sun.intensity=high?2.65f:1.95f;
+                sun.shadowStrength=high?.87f:.80f;
                 sun.color=Index==2?new Color(1f,.87f,.70f):high
                     ?new Color(1f,.88f,.70f):new Color(1f,.91f,.78f);
             }
@@ -293,7 +293,7 @@ namespace SaltLine
                 }
                 lamp.color=high?Color.white:new Color(1f,.73f,.43f);
                 lamp.range=high?15f:13f;
-                lamp.intensity=high?3.6f:2.2f;
+                lamp.intensity=high?4.2f:2.6f;
                 bool castsShadow=i==0 || i==5 || (tier>=3 && i==2) || (tier>=4 && i==7) || (tier>=5 && i==3) || (tier==6 && i==6);
                 lamp.shadows=castsShadow?LightShadows.Soft:LightShadows.None;
                 lamp.shadowStrength=high?.78f:.52f;
