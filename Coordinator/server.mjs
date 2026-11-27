@@ -51,14 +51,17 @@ const normalizeIp=value=>String(value||'').replace(/^::ffff:/i,'');
 export function createCoordinator({
   port=Number(process.env.PORT||3001),
   host=process.env.SALTLINE_BIND||'0.0.0.0',
-  loopbackProxy=process.env.SALTLINE_LOOPBACK_PROXY==='1'
+  loopbackProxy=process.env.SALTLINE_LOOPBACK_PROXY==='1',
+  basePath=process.env.SALTLINE_BASE_PATH||''
 }={})
 {
+  if(basePath!=='' && basePath!=='/gameapi')throw new Error('Invalid lobby base path');
   const rooms=new Map(), ipActions=new Map();
   const server=createServer(async(req,res)=>{
     let url;
     try{url=new URL(req.url,'http://localhost');}catch{return routeError(res,400,'bad URL');}
-    const path=url.pathname;
+    if(!url.pathname.startsWith(basePath+'/'))return routeError(res,404,'not found');
+    const path=url.pathname.slice(basePath.length);
     if(req.method==='GET'&&path==='/healthz')return json(res,200,{ok:true,service:'lobby-only',rooms:rooms.size});
     let ip=normalizeIp(req.socket.remoteAddress);
     if(loopbackProxy)

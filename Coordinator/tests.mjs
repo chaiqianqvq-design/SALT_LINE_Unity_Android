@@ -125,3 +125,27 @@ test('room probes require a public compatible room and a host-advertised UDP por
   assert.ok(data.readUInt32BE(12)>Date.now()/1000);
  } finally {server.close();await once(server,'close');}
 });
+
+test('fixed /gameapi deployment supports protocol 5 and rejects legacy root routes',async()=>{
+ const server=createCoordinator({port:0,host:'127.0.0.1',basePath:'/gameapi',loopbackProxy:true});
+ await once(server,'listening');
+ const origin='http://127.0.0.1:'+server.address().port;
+ const post=async(path,body,ip)=>{
+  const r=await fetch(origin+'/gameapi/v1/rooms'+path,{method:'POST',
+   headers:{'content-type':'application/json','x-saltline-client-ip':ip},body:JSON.stringify(body)});
+  return {status:r.status,...await r.json()};
+ };
+ try{
+  assert.equal((await fetch(origin+'/healthz')).status,404);
+  assert.equal((await fetch(origin+'/gameapiX/healthz')).status,404);
+  assert.equal((await fetch(origin+'/gameapi/healthz')).status,200);
+  assert.equal((await fetch(origin+'/gameapi/v1/rooms')).status,400);
+  const host=await post('',{map:'junction',capacity:2,port:7777,protocol:5},'203.0.113.10');
+  assert.equal(host.status,201);
+  assert.equal(host.hostIp,'203.0.113.10');
+  assert.equal((await post('/'+host.code+'/join',{protocol:4},'203.0.113.20')).status,409);
+  const guest=await post('/'+host.code+'/join',{protocol:5},'203.0.113.20');
+  assert.equal(guest.status,200);
+  assert.equal(guest.hostIp,'203.0.113.10');
+ } finally {server.close();await once(server,'close');}
+});
