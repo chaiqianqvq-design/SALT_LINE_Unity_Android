@@ -9,7 +9,7 @@ namespace SaltLine
     {
         public int sequence;
         public float strafe, forward, yaw, pitch;
-        public byte flags, equip; // equip=0 no change, 1 carbine, 2 AWM
+        public byte flags, equip; // equip=0 keeps the current item; other values are catalog index + 1.
         public void NetworkSerialize<T>(BufferSerializer<T> s) where T : IReaderWriter
         {
             s.SerializeValue(ref sequence); s.SerializeValue(ref strafe); s.SerializeValue(ref forward);
@@ -18,8 +18,24 @@ namespace SaltLine
         }
         private static bool Finite(float x) => !float.IsNaN(x) && !float.IsInfinity(x);
         public bool IsValid() => sequence > 0 && Mathf.Abs(strafe) <= 1f && Mathf.Abs(forward) <= 1f &&
-            Mathf.Abs(yaw) <= Mathf.PI + .001f && Mathf.Abs(pitch) <= 1.5f && flags <= 63 && equip <= 2 &&
+            Mathf.Abs(yaw) <= Mathf.PI + .001f && Mathf.Abs(pitch) <= 1.5f && flags <= 127 && equip <= Weapons.Count &&
             Finite(strafe) && Finite(forward) && Finite(yaw) && Finite(pitch);
+    }
+
+    public struct AmmoState : INetworkSerializable
+    {
+        public ushort Loaded, Reserve;
+        public AmmoState(int weapon)
+        {
+            var spec=Weapons.Get(weapon);
+            Loaded=(ushort)spec.Magazine;
+            Reserve=(ushort)spec.Reserve;
+        }
+        public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
+        {
+            serializer.SerializeValue(ref Loaded);
+            serializer.SerializeValue(ref Reserve);
+        }
     }
 
     public struct PlayerState : INetworkSerializable
@@ -28,28 +44,53 @@ namespace SaltLine
         public float vy, yaw, pitch;
         public bool grounded, crouch, connected;
         public byte hp, weapon;
-        public ushort kills, deaths, ammoCarbine, ammoAwm, reserveCarbine, reserveAwm;
-        public int reloadUntil, equipUntil, nextCarbineShot, nextAwmShot, respawnAt, tick, ack;
+        public ushort kills, deaths;
+        AmmoState ak, m4, awp, pistol;
+        public int reloadUntil, equipUntil, nextAttack, respawnAt, tick, ack;
         public void NetworkSerialize<T>(BufferSerializer<T> s) where T : IReaderWriter
         {
             s.SerializeValue(ref pos); s.SerializeValue(ref vy); s.SerializeValue(ref yaw);
             s.SerializeValue(ref pitch); s.SerializeValue(ref grounded); s.SerializeValue(ref crouch);
             s.SerializeValue(ref connected); s.SerializeValue(ref hp); s.SerializeValue(ref weapon);
             s.SerializeValue(ref kills); s.SerializeValue(ref deaths);
-            s.SerializeValue(ref ammoCarbine); s.SerializeValue(ref ammoAwm);
-            s.SerializeValue(ref reserveCarbine); s.SerializeValue(ref reserveAwm);
+            ak.NetworkSerialize(s); m4.NetworkSerialize(s); awp.NetworkSerialize(s); pistol.NetworkSerialize(s);
             s.SerializeValue(ref reloadUntil); s.SerializeValue(ref equipUntil);
-            s.SerializeValue(ref nextCarbineShot); s.SerializeValue(ref nextAwmShot);
-            s.SerializeValue(ref respawnAt); s.SerializeValue(ref tick); s.SerializeValue(ref ack);
+            s.SerializeValue(ref nextAttack); s.SerializeValue(ref respawnAt);
+            s.SerializeValue(ref tick); s.SerializeValue(ref ack);
         }
-        public static PlayerState Spawn(SpawnPoint sp)
+
+        public static PlayerState Spawn(SpawnPoint sp,byte weapon)
         {
             return new PlayerState { pos = new Vector3(sp.x,sp.y,sp.z),yaw=sp.yaw,
-                grounded=true,connected=true,hp=100,ammoCarbine=40,ammoAwm=5,reserveCarbine=200,
-                reserveAwm=35,weapon=0 };
+                grounded=true,connected=true,hp=100,weapon=weapon,
+                ak=new AmmoState(0),m4=new AmmoState(1),awp=new AmmoState(2),pistol=new AmmoState(3) };
         }
-        public int Ammo => weapon == 1 ? ammoAwm : ammoCarbine;
-        public int Reserve => weapon == 1 ? reserveAwm : reserveCarbine;
+
+        public AmmoState CurrentAmmo()
+        {
+            switch(weapon)
+            {
+                case 0:return ak;
+                case 1:return m4;
+                case 2:return awp;
+                case 3:return pistol;
+                default:return default;
+            }
+        }
+
+        public void SetCurrentAmmo(AmmoState value)
+        {
+            switch(weapon)
+            {
+                case 0:ak=value;break;
+                case 1:m4=value;break;
+                case 2:awp=value;break;
+                case 3:pistol=value;break;
+            }
+        }
+
+        public int Ammo => CurrentAmmo().Loaded;
+        public int Reserve => CurrentAmmo().Reserve;
     }
 
     public static class Movement

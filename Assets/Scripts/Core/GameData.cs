@@ -15,7 +15,7 @@ namespace SaltLine
         public const int MaxPlayers = 8;
         public const int GraceSeconds = 45;
         public const float PlayerRadius = .29f;
-        public const byte Jump = 1, Crouch = 2, Sprint = 4, Aim = 8, Fire = 16, Reload = 32;
+        public const byte Jump = 1, Crouch = 2, Sprint = 4, Aim = 8, Fire = 16, Reload = 32, Trigger = 64;
         public static float EyeHeight(bool crouch) => crouch ? 1.12f : 1.62f;
     }
 
@@ -54,22 +54,43 @@ namespace SaltLine
             return arena;
         }
     }
-    public enum Gun : byte { Carbine = 0, Awm = 1 }
-    public struct WeaponSpec
+    public enum WeaponClass : byte { Rifle, Sniper, Pistol, Knife }
+
+    public readonly struct WeaponSpec
     {
+        public readonly string Name, Model;
+        public readonly WeaponClass Kind;
         public readonly int Magazine, Reserve, FireTicks, ReloadTicks, BodyDamage, HeadDamage;
-        public readonly float Range, AimFov, Recoil;
-        public WeaponSpec(int magazine, int reserve, int fireTicks, int reloadTicks, float range,
-            int bodyDamage, int headDamage, float aimFov, float recoil)
+        public readonly float Range, AimFov, Kick, Lift;
+        public bool Melee => Kind==WeaponClass.Knife;
+        public bool Automatic => Kind==WeaponClass.Rifle;
+        public WeaponSpec(string name,string model,WeaponClass kind,int magazine,int reserve,
+            int fireTicks,int reloadTicks,int bodyDamage,int headDamage,float range,float aimFov,float kick,float lift)
         {
-            Magazine = magazine; Reserve = reserve; FireTicks = fireTicks; ReloadTicks = reloadTicks;
-            Range = range; BodyDamage = bodyDamage; HeadDamage = headDamage; AimFov = aimFov; Recoil = recoil;
+            Name=name; Model=model; Kind=kind;
+            Magazine=magazine; Reserve=reserve; FireTicks=fireTicks; ReloadTicks=reloadTicks;
+            BodyDamage=bodyDamage; HeadDamage=headDamage; Range=range; AimFov=aimFov; Kick=kick; Lift=lift;
         }
     }
+
     public static class Weapons
     {
-        public static readonly WeaponSpec Carbine = new WeaponSpec(40,200,4,45,65,34,62,.75f,.037f);
-        public static readonly WeaponSpec Awm = new WeaponSpec(5,35,34,86,120,105,140,.325f,.075f);
-        public static WeaponSpec Get(Gun gun) => gun == Gun.Awm ? Awm : Carbine;
+        // Gameplay tuning: values use SaltLine's HP and simulation ticks.
+        static readonly WeaponSpec[] Catalog=
+        {
+            new WeaponSpec("AK-47","ak47-vulcan",WeaponClass.Rifle,30,90,3,74,36,100,78f,56f,.069f,2.15f),
+            new WeaponSpec("M4A1-S","m4a1-printstream",WeaponClass.Rifle,20,80,3,69,32,90,77f,56f,.041f,1.20f),
+            new WeaponSpec("AWP","awp-dragon-lore",WeaponClass.Sniper,5,20,42,105,105,140,130f,23f,.126f,4.70f),
+            new WeaponSpec("沙漠之鹰","deagle-printstream",WeaponClass.Pistol,7,35,8,65,52,110,58f,65f,.081f,3.25f),
+            new WeaponSpec("蝴蝶刀","butterfly",WeaponClass.Knife,0,0,17,0,34,34,1.52f,76f,0f,0f),
+            new WeaponSpec("蓝宝石爪刀","karambit-sapphire",WeaponClass.Knife,0,0,15,0,32,32,1.40f,76f,0f,0f),
+            new WeaponSpec("M9 刺刀","m9",WeaponClass.Knife,0,0,20,0,40,40,1.70f,76f,0f,0f),
+        };
+
+        public const byte FirstKnife=4;
+        public const byte FirstPistol=3;
+        public static int Count => Catalog.Length;
+        public static WeaponSpec Get(int id) => Catalog[id>=0&&id<Catalog.Length?id:0];
+        public static byte DefaultRifle(bool isCt) => (byte)(isCt?1:0);
     }
 }
