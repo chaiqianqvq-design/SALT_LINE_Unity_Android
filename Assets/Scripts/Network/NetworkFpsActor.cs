@@ -39,6 +39,12 @@ namespace SaltLine
         private Transform rightHand, worldItem;
         private float viewLift, attackUntil;
         public bool IsCt => (OwnerClientId&1)==0;
+        private const float ViewModelFov=58f;
+        private float sightBlend, shotBloom, hudBloom;
+        private int lastShotTick;
+        public bool ScopedView { get; private set; }
+        public bool IronSightView { get; private set; }
+        public float ReticleSpread { get; private set; }
         private bool viewReady;
         private float eyeHeight, stridePhase, weaponMotion, recoil, wallRetraction, remoteShotUntil;
 
@@ -47,6 +53,7 @@ namespace SaltLine
             public GameObject Model;
             public Vector3 HipPosition;
             public Vector3 AimPosition;
+            public Quaternion HipRotation;
             public Bounds Bounds;
             public Animation Motion;
             public Transform Action,Magazine;
@@ -123,6 +130,7 @@ namespace SaltLine
                 var weaponView=new GameObject("ViewModelCamera");
                 weaponView.transform.SetParent(cameraObject.transform,false);
                 weaponCam=weaponView.AddComponent<Camera>();
+                weaponCam.fieldOfView=ViewModelFov;
                 weaponCam.nearClipPlane=.015f;
                 weaponCam.farClipPlane=4f;
                 weaponCam.useOcclusionCulling=false;
@@ -159,7 +167,7 @@ namespace SaltLine
             {
                 if(viewCam==null) return;
                 Vector2 look=MobileInput.GetLook();
-                bool aim=MobileInput.Aiming;
+                bool aim=MobileInput.Aiming && !Weapons.Get((IsServer?State:predicted).weapon).Melee;
                 float factor=aim?GameSettings.Scope:1f;
                 localYaw=Mathf.Repeat(localYaw+look.x*factor+Mathf.PI,2*Mathf.PI)-Mathf.PI;
                 localPitch=Mathf.Clamp(localPitch+look.y*factor,-1.49f,1.49f);
@@ -188,10 +196,13 @@ namespace SaltLine
             viewLift=Mathf.MoveTowards(viewLift,0f,dt*14f);
             viewCam.transform.localRotation=Quaternion.Euler(localPitch*Mathf.Rad2Deg-viewLift,0,0);
             float baseFov=GameSettings.FieldOfView;
-            float scopedFov=Mathf.Min(spec.AimFov,baseFov-5f);
+            float scopedFov=spec.Kind==WeaponClass.Sniper?spec.AimFov:
+                Mathf.Min(spec.AimFov,baseFov*.84f);
             PlayMovementAudio(current,transform.position,true);
-            viewCam.fieldOfView=Mathf.Lerp(viewCam.fieldOfView,aim&&!spec.Melee?scopedFov:baseFov,1f-Mathf.Exp(-16f*dt));
-            weaponCam.fieldOfView=viewCam.fieldOfView;
+            bool aiming=aim && current.hp>0 && current.reloadUntil<=current.tick;
+            sightBlend=Mathf.MoveTowards(sightBlend,aiming?1f:0f,dt*7f);
+            float ads=spec.Melee?0f:Mathf.SmoothStep(0f,1f,sightBlend);
+            viewCam.fieldOfView=Mathf.Lerp(baseFov,scopedFov,ads);
 
             Vector3 movement=snap?Vector3.zero:transform.position-previous;
             float speed=new Vector2(movement.x,movement.z).magnitude/Mathf.Max(.001f,dt);
@@ -204,6 +215,10 @@ namespace SaltLine
                 shownWeapon=current.weapon;
                 if(viewWeapons[shownWeapon]==null)viewWeapons[shownWeapon]=CreateFirstPersonModel(spec,viewCam.transform);
                 switchWeight=1f;
+                hudBloom=0f;
+                sightBlend=0f;
+                ads=0f;
+                viewCam.fieldOfView=baseFov;
                 var equipped=viewWeapons[shownWeapon];
                 if(equipped!=null && current.hp>0)
                 {
@@ -212,8 +227,15 @@ namespace SaltLine
                 }
             }
             var active=viewWeapons[shownWeapon];
+            ScopedView=spec.Kind==WeaponClass.Sniper && ads>.82f;
+            IronSightView=!spec.Melee && spec.Kind!=WeaponClass.Sniper && active!=null &&
+                ads>.92f && wallWeight<.18f;
+            if(weaponCam.enabled==ScopedView)weaponCam.enabled=!ScopedView;
+            hudBloom=Mathf.MoveTowards(hudBloom,0f,dt*BloomRecoveryPerSecond);
+            float cone=SpreadAngle(spec,current,aiming,speed,hudBloom);
+            ReticleSpread=Mathf.Tan(cone*Mathf.Deg2Rad)/
+                Mathf.Tan(viewCam.fieldOfView*.5f*Mathf.Deg2Rad);
             if(active==null)return;
-            float ads=spec.Melee?0f:Mathf.InverseLerp(baseFov,scopedFov,viewCam.fieldOfView);
             Vector2 swayTarget=Vector2.ClampMagnitude(look/Mathf.Max(.008f,dt),8f)*(1f-.82f*ads);
             weaponSway=Vector2.SmoothDamp(weaponSway,swayTarget,ref swayVelocity,.09f,18f,dt);
             if(!snap && current.grounded && !wasGrounded) landing=-.043f;
@@ -247,12 +269,14 @@ namespace SaltLine
             float direction=spec.Model=="karambit-sapphire"?-1f:1f;
             float wrist=spec.Model=="butterfly"?.38f:1f;
             Vector3 pose=Vector3.Lerp(active.HipPosition,active.AimPosition,ads)+bob;
-            pose+=new Vector3(wrist*direction*(.027f*preparation-.115f*sweep)-weaponSway.x*.002f,
-                landing-.15f*equipDip-.105f*lower+.052f*wrist*sweep,-spec.Kick*recoil+.10f*wrist*sweep);
-            var actionRotation=Quaternion.Euler(20f*lower+20f*equipDip-weaponSway.y*.82f+
+            float sightSway=1f-.86f*ads;
+            pose+=new Vector3(wrist*direction*(.027f*preparation-.115f*sweep)-weaponSway.x*.002f*sightSway,
+                landing*sightSway-.15f*equipDip-.105f*lower+.052f*wrist*sweep,-spec.Kick*recoil+.10f*wrist*sweep);
+            var actionRotation=Quaternion.Euler(20f*lower+20f*equipDip-weaponSway.y*.82f*sightSway+
                     wrist*(12f*preparation-20f*sweep),
-                direction*wrist*(49f*sweep-17f*preparation)-weaponSway.x*.6f,
+                direction*wrist*(49f*sweep-17f*preparation)-weaponSway.x*.6f*sightSway,
                 -15f*lower+wrist*direction*(9f*preparation-24f*sweep));
+            actionRotation*=Quaternion.Slerp(active.HipRotation,Quaternion.identity,ads);
             Bounds bounds=RotatedBounds(active.Bounds,actionRotation);
             float clearance=WeaponClearance(bounds,pose);
             float compression=Mathf.InverseLerp(.015f,Mathf.Max(.19f,pose.z+bounds.max.z)*.70f,clearance);
@@ -424,7 +448,14 @@ namespace SaltLine
             holder.transform.SetParent(parent,false);
             holder.layer=ViewModelLayer;
             var model=Instantiate(prefab,holder.transform,false);
-            model.transform.localScale=Vector3.one*(spec.Melee?.88f:spec.Kind==WeaponClass.Sniper?.57f:.70f);
+            float modelScale=spec.Kind switch
+            {
+                WeaponClass.Pistol=>.82f,
+                WeaponClass.Sniper=>.64f,
+                WeaponClass.Rifle=>.78f,
+                _=>.88f
+            };
+            model.transform.localScale=Vector3.one*modelScale;
             // The supplied firearm GLBs normalize their barrel to -Z. The view camera looks along +Z.
             if(!spec.Melee)model.transform.localRotation=Quaternion.Euler(0f,180f,0f)*model.transform.localRotation;
             CenterItemOnGrip(model,holder.transform,spec.Melee);
@@ -455,12 +486,15 @@ namespace SaltLine
                 foreach(AnimationState clip in motion)clip.wrapMode=WrapMode.Once;
                 if(motion.GetClip("butterfly_idle")!=null)motion["butterfly_idle"].wrapMode=WrapMode.Loop;
             }
-            float depth=Mathf.Max(spec.Melee?.32f:.39f,.12f-bounds.min.z);
-            var hip=new Vector3(.23f,-.25f,depth);
-            var aim=new Vector3(-bounds.center.x,-Mathf.Min(.16f,bounds.max.y*.83f),depth);
+            float depth=spec.Melee?Mathf.Max(.36f,.12f-bounds.min.z):
+                Mathf.Max(.49f,.30f-bounds.min.z);
+            bool pistol=spec.Kind==WeaponClass.Pistol;
+            var hip=new Vector3(pistol?.19f:.26f,pistol?-.21f:-.24f,depth);
+            var hipRotation=spec.Melee?Quaternion.identity:Quaternion.Euler(-4f,pistol?-6f:-12f,-5f);
+            var aim=new Vector3(-bounds.center.x,-(bounds.max.y+.008f),depth+.06f);
             holder.SetActive(false);
             return new ViewWeapon {
-                Model=holder,HipPosition=hip,AimPosition=aim,Bounds=bounds,Motion=motion,
+                Model=holder,HipPosition=hip,AimPosition=aim,HipRotation=hipRotation,Bounds=bounds,Motion=motion,
                 Action=action,Magazine=magazine,
                 ActionRest=action==null?Vector3.zero:action.localPosition,
                 MagazineRest=magazine==null?Vector3.zero:magazine.localPosition,
@@ -507,8 +541,11 @@ namespace SaltLine
                     if(tick-lastAppliedSequence>4) input=new PlayerInput { sequence=lastAcceptedSequence,yaw=State.yaw,pitch=State.pitch };
                     if(input.sequence>0)
                     {
+                        Vector3 previous=State.pos;
                         SimulateServer(input);
-                        ProcessWeapon(input,tick);
+                        Vector3 displacement=State.pos-previous;
+                        float speed=new Vector2(displacement.x,displacement.z).magnitude*Rulebook.TickRate;
+                        ProcessWeapon(input,tick,speed);
                     }
                 }
                 PlayerState snapshot=State;snapshot.tick=tick;snapshot.ack=lastAcceptedSequence;State=snapshot;
@@ -549,7 +586,7 @@ namespace SaltLine
             foreach(var input in pending) Movement.Step(ref replay,input,WorldFactory.Instance.Arena);
             predicted=replay;
         }
-        private void ProcessWeapon(PlayerInput input,int tick)
+        private void ProcessWeapon(PlayerInput input,int tick,float speed)
         {
             PlayerState s=State;
             var spec=Weapons.Get(s.weapon);
@@ -565,6 +602,7 @@ namespace SaltLine
             if(input.equip!=0 && s.equipUntil<=tick && input.equip-1!=s.weapon)
             {
                 s.weapon=(byte)(input.equip-1);
+                shotBloom=0f;
                 s.equipUntil=tick+9;
                 s.reloadUntil=0;
                 spec=Weapons.Get(s.weapon);
@@ -584,16 +622,67 @@ namespace SaltLine
                 }
                 s.nextAttack=tick+spec.FireTicks;
                 State=s;
-                Shoot(s,spec,tick);
+                Shoot(s,spec,tick,(input.flags&Rulebook.Aim)!=0,speed);
                 return;
             }
             State=s;
         }
-        private void Shoot(PlayerState shooter,WeaponSpec gun,int tick)
+        const float BloomRecoveryPerSecond=2.6f;
+
+        static float SpreadAngle(WeaponSpec gun,PlayerState shooter,bool aim,float speed,float bloom)
+        {
+            if(gun.Melee)return 0f;
+            float angle=gun.Kind switch
+            {
+                WeaponClass.Sniper=>aim?.18f:4.5f,
+                WeaponClass.Pistol=>aim?.55f:2.4f,
+                _=>aim?.35f:1.9f
+            };
+            // Moving, jumping and repeated shots widen the gameplay cone.
+            float movement=Mathf.Clamp01(speed/4.5f);
+            float stance=shooter.crouch && shooter.grounded?.78f:1f;
+            return stance*(angle+movement*(aim?2.2f:3.0f)+(shooter.grounded?0f:3.4f))+
+                bloom*(aim?1.2f:2.1f);
+        }
+
+        static uint MixShotSeed(uint seed)
+        {
+            unchecked
+            {
+                seed^=seed>>16;
+                seed*=0x7feb352du;
+                seed^=seed>>15;
+                seed*=0x846ca68bu;
+                return seed^(seed>>16);
+            }
+        }
+
+        static Vector3 ApplySpread(Vector3 direction,float angle,uint seed)
+        {
+            // Two independent samples produce equal probability per unit area on the cone's disk.
+            const float unit=1f/16777216f;
+            float radius=Mathf.Sqrt((MixShotSeed(seed)>>8)*unit)*Mathf.Tan(angle*Mathf.Deg2Rad);
+            float theta=(MixShotSeed(seed^0x9e3779b9u)>>8)*unit*(2f*Mathf.PI);
+            Vector3 right=Vector3.Cross(Vector3.up,direction).normalized;
+            Vector3 up=Vector3.Cross(direction,right);
+            return (direction+radius*(Mathf.Cos(theta)*right+Mathf.Sin(theta)*up)).normalized;
+        }
+
+        private void Shoot(PlayerState shooter,WeaponSpec gun,int tick,bool aim,float speed)
         {
             Vector3 origin=shooter.pos+Vector3.up*Rulebook.EyeHeight(shooter.crouch);
             Vector3 dir=Movement.Forward(shooter.yaw,shooter.pitch);
             if(gun.Melee)origin.y=shooter.pos.y+(shooter.crouch?.95f:1.32f);
+            else
+            {
+                float elapsed=Mathf.Max(0,tick-lastShotTick)/(float)Rulebook.TickRate;
+                shotBloom=Mathf.MoveTowards(shotBloom,0f,elapsed*BloomRecoveryPerSecond);
+                float angle=SpreadAngle(gun,shooter,aim,speed,shotBloom);
+                uint seed=unchecked((uint)tick*0x9e3779b9u^(uint)OwnerClientId*0x85ebca6bu^shooter.weapon);
+                dir=ApplySpread(dir,angle,seed);
+                shotBloom=Mathf.Clamp01(shotBloom+.36f);
+                lastShotTick=tick;
+            }
             float nearest=Movement.WorldRay(WorldFactory.Instance.Arena,origin,dir,gun.Range);
             NetworkFpsActor target=null;bool headshot=false;
             foreach(var other in all)
@@ -647,6 +736,7 @@ namespace SaltLine
                 else
                 {
                     recoil=1f;
+                    hudBloom=Mathf.Clamp01(hudBloom+.36f);
                     viewLift=Mathf.Min(8f,viewLift+spec.Lift);
                 }
             }
@@ -684,6 +774,7 @@ namespace SaltLine
             var fresh=PlayerState.Spawn(spawn,Weapons.DefaultRifle(IsCt));
             fresh.kills=s.kills;fresh.deaths=s.deaths;
             State=fresh;serverInputs.Clear();lastInput=default;
+            shotBloom=0f;
         }
         public void ResetForMatch()
         {
@@ -691,6 +782,7 @@ namespace SaltLine
             SpawnPoint sp=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
             State=PlayerState.Spawn(sp,Weapons.DefaultRifle(IsCt));serverInputs.Clear();lastInput=default;
             lastAcceptedSequence=0;lastAppliedSequence=0;
+            shotBloom=0f;
             ResetInputSequenceRpc();
         }
         [Rpc(SendTo.ClientsAndHost)]

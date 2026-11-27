@@ -52,7 +52,9 @@ namespace SaltLine
         private float samplePingAt;
         private RoomRecord[] rooms=Array.Empty<RoomRecord>();
         private Vector2 lobbyScroll,settingsScroll;
-        private bool showOnline,wasListening,lightingHigh;
+        private bool showOnline,wasListening;
+        private int lightingTier;
+        private Texture2D scopeMask;
         private GUISkin menuSkin;
         private GUIStyle titleStyle, sectionStyle, primaryStyle, selectedStyle, captionStyle;
         private GUIStyle combatNumber,combatSmall,combatCenter;
@@ -104,6 +106,7 @@ namespace SaltLine
             hostProbe?.Dispose();
             ReleaseMapPreviews();
             if(menuSkin!=null)Destroy(menuSkin);
+            if(scopeMask!=null)Destroy(scopeMask);
             foreach(var texture in uiTextures)Destroy(texture);
         }
         void ApproveConnection(NetworkManager.ConnectionApprovalRequest req, NetworkManager.ConnectionApprovalResponse response)
@@ -417,13 +420,15 @@ namespace SaltLine
 
         void SyncLighting()
         {
-            lightingHigh=GameSettings.HighQuality;
-            if(highGrade!=null)highGrade.weight=lightingHigh?1f:0f;
-            WorldFactory.Instance?.ApplyLighting(lightingHigh);
+            lightingTier=GameSettings.Quality;
+            if(highGrade!=null)highGrade.weight=Mathf.InverseLerp(GameSettings.LowestQuality,
+                GameSettings.HighestQuality,lightingTier);
+            WorldFactory.Instance?.ApplyLighting(GameSettings.HighQuality);
         }
 
         void Update()
         {
+            GameSettings.RefreshResolution();
             if(manager==null)return;
             bool listening=manager.IsListening;
             CombatAudio.SetScene(WorldFactory.Instance.Index,listening && !busy && !WaitingForMatch);
@@ -458,7 +463,7 @@ namespace SaltLine
                 else if(creatingRoom||codeEntry||lobbyConnection)creatingRoom=codeEntry=lobbyConnection=false;
                 else if(showOnline)showOnline=false;
             }
-            if(lightingHigh!=GameSettings.HighQuality)SyncLighting();
+            if(lightingTier!=GameSettings.Quality)SyncLighting();
             frameSampleSeconds+=Time.unscaledDeltaTime;
             frameSampleCount++;
             if(frameSampleSeconds>=.5f)
@@ -609,6 +614,7 @@ namespace SaltLine
         {
             EnsureCombatStyles();
             var state=local.State;
+            if(local.ScopedView && state.hp>0)DrawScope(w,h,aimPoint);
             Color team=local.IsCt?new Color(.46f,.77f,.86f):Accent;
             Color vital=state.hp<=25?new Color(1f,.42f,.31f):team;
             const float padding=18f, panelHeight=57f;
@@ -638,14 +644,12 @@ namespace SaltLine
             if(gamePing>0)
                 GUI.Label(new Rect(w-167,65,145,25),$"直连 {Mathf.RoundToInt(gamePing)} ms",rightValueStyle);
 
-            // Keep the default right-side reload button and the centered switch bar reachable.
-            float rightInset=Application.isMobilePlatform?Mathf.Max(118f,h*.21f):padding;
-            float left=w-rightInset-179f;
+            float left=w-padding-179f;
             float ammoY=h-panelHeight-14f;
-            if(Application.isMobilePlatform && left<w*.5f+.26f*h)
+            if(Application.isMobilePlatform)
             {
-                left=w-padding-179f;
-                ammoY=h*.56f;
+                left-=Mathf.Min(h*.31f,w*.20f);
+                ammoY-=h*.19f;
             }
             var ammo=new Rect(left,ammoY,179f,panelHeight);
             DrawCombatPanel(ammo,team);
@@ -667,14 +671,50 @@ namespace SaltLine
                 }
             }
 
-            if(state.hp==0)return;
+            if(state.hp==0 || local.ScopedView || local.IronSightView)return;
             float cx=aimPoint.x,cy=aimPoint.y;
+            float gap=Mathf.Clamp(local.ReticleSpread*h*.5f,4f,45f);
             var color=new Color(.94f,.97f,.95f,.9f);
             Fill(new Rect(cx-1,cy-1,2,2),color);
-            Fill(new Rect(cx-12,cy-1,7,2),color);
-            Fill(new Rect(cx+5,cy-1,7,2),color);
-            Fill(new Rect(cx-1,cy-12,2,7),color);
-            Fill(new Rect(cx-1,cy+5,2,7),color);
+            Fill(new Rect(cx-gap-7,cy-1,7,2),color);
+            Fill(new Rect(cx+gap,cy-1,7,2),color);
+            Fill(new Rect(cx-1,cy-gap-7,2,7),color);
+            Fill(new Rect(cx-1,cy+gap,2,7),color);
+        }
+
+        void DrawScope(float w,float h,Vector2 point)
+        {
+            if(Event.current.type!=EventType.Repaint)return;
+            if(scopeMask==null)
+            {
+                const int size=128;
+                scopeMask=new Texture2D(size,size,TextureFormat.RGBA32,false)
+                    {name="Scope Mask",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+                var pixels=new Color32[size*size];
+                for(int y=0;y<size;y++)
+                for(int x=0;x<size;x++)
+                {
+                    float radius=new Vector2((x+.5f)*2/size-1f,(y+.5f)*2/size-1f).magnitude;
+                    byte alpha=(byte)Mathf.RoundToInt(255*Mathf.InverseLerp(.92f,.995f,radius));
+                    pixels[y*size+x]=new Color32(6,9,12,alpha);
+                }
+                scopeMask.SetPixels32(pixels);
+                scopeMask.Apply(false,true);
+            }
+            float radiusInUi=Mathf.Min(w,h)*.46f;
+            float left=point.x-radiusInUi,top=point.y-radiusInUi;
+            float diameter=2*radiusInUi;
+            float right=left+diameter,bottom=top+diameter;
+            var shade=new Color32(6,9,12,255);
+            Fill(new Rect(0,0,w,top),shade);
+            Fill(new Rect(0,bottom,w,h-bottom),shade);
+            Fill(new Rect(0,top,left,diameter),shade);
+            Fill(new Rect(right,top,w-right,diameter),shade);
+            GUI.DrawTexture(new Rect(left,top,diameter,diameter),scopeMask);
+            var hair=new Color(0f,0f,0f,.92f);
+            Fill(new Rect(point.x-radiusInUi*.91f,point.y-1,diameter*.91f,2),hair);
+            Fill(new Rect(point.x-1,point.y-radiusInUi*.91f,2,diameter*.91f),hair);
+            Fill(new Rect(point.x-1,point.y-1,2,2),new Color(.9f,.43f,.22f));
         }
 
         void EnsureCombatStyles()
@@ -742,6 +782,18 @@ namespace SaltLine
                     GameSettings.Quality=preset;
                     SyncLighting();
                 }
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(15);
+            GUILayout.Label("渲染分辨率",sectionStyle);
+            GUILayout.Label($"场景长边 {GameSettings.EffectiveResolution} px   ·   界面使用屏幕分辨率",captionStyle);
+            GUILayout.BeginHorizontal();
+            foreach(int edge in GameSettings.ResolutionOptions)
+            {
+                string label=edge==512?"低 512":edge==1024?"中 1K":"高 2K";
+                bool selected=GameSettings.Resolution==edge;
+                if(GUILayout.Button(label,selected?selectedStyle:GUI.skin.button) && !selected)
+                    GameSettings.Resolution=edge;
             }
             GUILayout.EndHorizontal();
             GUILayout.Space(15);
