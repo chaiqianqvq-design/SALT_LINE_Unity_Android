@@ -137,21 +137,21 @@ public static class SaltLineSetup
     {
         var lowRenderer=LoadOrCreateRenderer("SaltLineLightweightRenderer");
         ConfigureAmbientOcclusion(lowRenderer,true,"Low","Low","Depth",1.2f,.035f);
-        ConfigureQualityPreset(1,lowRenderer,.86f,2048,62f,2,2,4);
+        ConfigureQualityPreset(1,lowRenderer,2048,62f,2,2,4);
 
         var highRenderer=LoadOrCreateRenderer("SaltLineHighRenderer");
         ConfigureAmbientOcclusion(highRenderer,false,"Medium","High","DepthNormals",2.2f,.065f);
-        ConfigureEnhancedPipeline(3,medium,highRenderer,1.22f,147f);
+        ConfigureEnhancedPipeline(3,medium,highRenderer);
 
         var ultraRenderer=LoadOrCreateRenderer("SaltLineUltraRenderer");
         ConfigureAmbientOcclusion(ultraRenderer,false,"High","High","DepthNormals",2.45f,.085f);
-        ConfigureEnhancedPipeline(4,medium,ultraRenderer,1.35f,165f);
-        ConfigureEnhancedPipeline(5,medium,ultraRenderer,1.40f,172f);
-        ConfigureEnhancedPipeline(6,medium,ultraRenderer,1.48f,180f);
+        ConfigureEnhancedPipeline(4,medium,ultraRenderer);
+        ConfigureEnhancedPipeline(5,medium,ultraRenderer);
+        ConfigureEnhancedPipeline(6,medium,ultraRenderer);
     }
 
     static void ConfigureEnhancedPipeline(int index,UniversalRenderPipelineAsset medium,
-        UniversalRendererData renderer,float scale,float shadowDistance)
+        UniversalRendererData renderer)
     {
         string path=QualityFolder+"/Preset"+index+".asset";
         var preset=ConfigurePipelineAsset(path,renderer,high:true);
@@ -163,8 +163,6 @@ public static class SaltLineSetup
         if(blend==null)throw new InvalidOperationException("URP reflection probe blending setting is missing");
         blend.boolValue=true;
         serialized.ApplyModifiedPropertiesWithoutUndo();
-        preset.renderScale=scale;
-        preset.shadowDistance=shadowDistance;
         EditorUtility.SetDirty(preset);
     }
 
@@ -193,11 +191,10 @@ public static class SaltLineSetup
         property.enumValueIndex=index;
     }
 
-    static void ConfigureQualityPreset(int index,UniversalRendererData renderer,float scale,
+    static void ConfigureQualityPreset(int index,UniversalRendererData renderer,
         int shadowResolution,float shadowDistance,int cascades,int msaa,int additionalLights)
     {
         var preset=ConfigurePipelineAsset(QualityFolder+"/Preset"+index+".asset",renderer,high:false);
-        preset.renderScale=scale;
         preset.mainLightShadowmapResolution=shadowResolution;
         preset.shadowDistance=shadowDistance;
         preset.shadowCascadeCount=cascades;
@@ -238,7 +235,6 @@ public static class SaltLineSetup
         urp.useSRPBatcher=true;
         if(high)
         {
-            urp.renderScale=1.15f;
             urp.mainLightShadowmapResolution=8192;
             urp.shadowDistance=132f;
         }
@@ -457,15 +453,15 @@ public static class SaltLineSetup
         if(!profile.TryGet<Tonemapping>(out var tone))tone=profile.Add<Tonemapping>(true);
         tone.mode.Override(TonemappingMode.ACES);
         if(!profile.TryGet<Bloom>(out var bloom))bloom=profile.Add<Bloom>(true);
-        bloom.intensity.Override(high?.29f:.20f);
-        bloom.threshold.Override(high?1.25f:1.35f);
+        bloom.intensity.Override(high?.24f:.10f);
+        bloom.threshold.Override(high?1.28f:1.55f);
         bloom.scatter.Override(.52f);
         if(!profile.TryGet<ColorAdjustments>(out var cc))cc=profile.Add<ColorAdjustments>(true);
-        cc.postExposure.Override(high?.18f:.08f);
-        cc.contrast.Override(high?23f:10f);
+        cc.postExposure.Override(high?.11f:.08f);
+        cc.contrast.Override(high?19f:10f);
         cc.saturation.Override(-3f);
         if(!profile.TryGet<Vignette>(out var vignette))vignette=profile.Add<Vignette>(true);
-        vignette.intensity.Override(.12f);
+        vignette.intensity.Override(high?.10f:.06f);
         vignette.smoothness.Override(.25f);
         EditorUtility.SetDirty(profile);
         var obj=new GameObject(sceneObject);
