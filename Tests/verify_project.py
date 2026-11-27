@@ -27,7 +27,9 @@ for p in models:
     model_info[p.name]={'size':len(b),'animations':anims,'skins':len(gltf.get('skins',[]))}
 for name in ('operative.glb','street-operative.glb'):
     check(set(model_info[name]['animations'])=={'Idle','Run','Fire','Crouch'},f'{name} four animations')
-results['models']={'total':len(models),'animated':[p for p,v in model_info.items() if v['animations']]}
+loadout=list((a/'Resources/Models/Loadout').glob('*.glb'))
+check(len(loadout)==9,'nine supplied loadout models')
+results['models']={'total':len(models)+len(loadout),'animated':[p for p,v in model_info.items() if v['animations']]}
 weapon=json.loads((a/'Resources'/'Maps'/'weapons.json').read_text())
 check(weapon['carbine']['magazine']==40 and weapon['carbine']['fireTicks']==4,'carbine config')
 check(weapon['awm']['magazine']==5 and weapon['awm']['headDamage']==140,'AWM config')
