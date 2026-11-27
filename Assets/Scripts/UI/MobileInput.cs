@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace SaltLine
 {
-    // IMGUI is deliberately self-contained for an importable prototype; replace with UI Toolkit/uGUI for production.
+    // Touch input and the drawn controls share a safe-area layout in screen coordinates.
     public sealed class MobileInput : MonoBehaviour
     {
         public static MobileInput Instance { get; private set; }
@@ -13,33 +13,62 @@ namespace SaltLine
         private static int moveFinger=-1, lookFinger=-1;
         private static Vector2 moveStart, prevLook;
         private static int readFrame=-1;
-        private static int touchPressedButtons;
-        private const int BtnAim=1, BtnJump=2, BtnCrouch=4, BtnReload=8, BtnCarbine=16, BtnAwm=32;
         public static bool Aiming => GameSettings.AimMode==1?aimHold:GameSettings.AimMode==2?(aimHold||aimToggle):aimToggle;
         public static void Activate() {active=true;moveFinger=lookFinger=-1;readFrame=-1;}
         public static void Deactivate()
         {
             active=false;fire=aimHold=aimToggle=jump=crouch=sprint=reload=false;
-            move=look=Vector2.zero;moveFinger=lookFinger=-1;nextEquip=0;touchPressedButtons=0;
+            move=look=Vector2.zero;moveFinger=lookFinger=-1;nextEquip=0;
         }
         void Awake() {Instance=this;}
-        private static Rect RectBL(float x,float y,float w,float h)
-        {return new Rect(Screen.width*x,Screen.height*y,Screen.width*w,Screen.height*h);}
-        private static bool Touching(Vector2 p,Rect r) => r.Contains(p);
-        private static Rect AimRect => RectBL(.80f,.38f,.12f,.18f);
-        private static Rect FireRect => RectBL(.83f,.15f,.16f,.23f);
-        private static Rect JumpRect => RectBL(.68f,.20f,.13f,.17f);
-        private static Rect CrouchRect => RectBL(.69f,.01f,.13f,.15f);
-        private static Rect ReloadRect => RectBL(.86f,.00f,.12f,.14f);
-        private static Rect CarbineRect => RectBL(.34f,.01f,.13f,.12f);
-        private static Rect AwmRect => RectBL(.48f,.01f,.13f,.12f);
-        private static Rect SprintRect => RectBL(.13f,.43f,.12f,.14f);
-        private static bool Controls(Vector2 p) => Touching(p,AimRect)||Touching(p,FireRect)||
-            Touching(p,JumpRect)||Touching(p,CrouchRect)||Touching(p,ReloadRect)||
-            Touching(p,CarbineRect)||Touching(p,AwmRect)||Touching(p,SprintRect);
+        struct TouchLayout
+        {
+            public Rect Safe, Aim, Fire, Jump, Crouch, Reload, Carbine, Awm, Sprint;
+            public Vector2 Stick;
+            public float StickRadius;
+
+            public static TouchLayout Create(Rect area)
+            {
+                float h=Mathf.Min(area.height,area.width*.66f);
+                float right=area.xMax;
+                float left=area.xMin;
+                float bottom=area.yMin;
+                return new TouchLayout
+                {
+                    Safe=area,
+                    Fire=Centered(right-.135f*h,bottom+.27f*h,.162f*h,.162f*h),
+                    Aim=Centered(right-.145f*h,bottom+.47f*h,.118f*h,.118f*h),
+                    Jump=Centered(right-.325f*h,bottom+.32f*h,.116f*h,.116f*h),
+                    Crouch=Centered(right-.300f*h,bottom+.155f*h,.112f*h,.112f*h),
+                    Reload=Centered(right-.145f*h,bottom+.102f*h,.108f*h,.108f*h),
+                    Carbine=Centered(area.center.x-.112f*h,bottom+.064f*h,.202f*h,.086f*h),
+                    Awm=Centered(area.center.x+.112f*h,bottom+.064f*h,.202f*h,.086f*h),
+                    Sprint=Centered(left+.31f*h,bottom+.44f*h,.113f*h,.113f*h),
+                    Stick=new Vector2(left+.18f*h,bottom+.2f*h),
+                    StickRadius=.091f*h,
+                };
+            }
+        }
+
+        static int layoutFrame=-1;
+        static TouchLayout layout;
+        static TouchLayout Layout()
+        {
+            if(layoutFrame!=Time.frameCount)
+            {
+                layout=TouchLayout.Create(Screen.safeArea);
+                layoutFrame=Time.frameCount;
+            }
+            return layout;
+        }
+
+        static Rect Centered(float x,float y,float w,float h) => new Rect(x-w*.5f,y-h*.5f,w,h);
+        static bool InCircle(Vector2 point,Rect region) =>
+            (point-region.center).sqrMagnitude<=region.width*region.width*.25f;
+        static bool GameplayBlocked => GameLauncher.Instance!=null && GameLauncher.Instance.GameplayOverlay;
         private static void Read()
         {
-            if(!active || readFrame==Time.frameCount) return;
+            if(!active || GameplayBlocked || readFrame==Time.frameCount) return;
             readFrame=Time.frameCount;
             if(!Application.isMobilePlatform)
             {
@@ -58,42 +87,51 @@ namespace SaltLine
                 return;
             }
             fire=false;aimHold=false;sprint=false;
-            bool moved=false,looked=false;
-            foreach(Touch t in Input.touches)
+            var controls=Layout();
+            for(int i=0;i<Input.touchCount;i++)
             {
-                Vector2 p=t.position;
-                if(t.phase==TouchPhase.Began)
+                Touch touch=Input.GetTouch(i);
+                Vector2 p=touch.position;
+                if(touch.phase==TouchPhase.Ended || touch.phase==TouchPhase.Canceled)
                 {
-                    if(Touching(p,AimRect)) {if((touchPressedButtons&BtnAim)==0 && GameSettings.AimMode!=1) aimToggle=!aimToggle;touchPressedButtons|=BtnAim;}
-                    else if(Touching(p,JumpRect)) {jump=true;touchPressedButtons|=BtnJump;}
-                    else if(Touching(p,CrouchRect)) {crouch=!crouch;touchPressedButtons|=BtnCrouch;}
-                    else if(Touching(p,ReloadRect)) {reload=true;touchPressedButtons|=BtnReload;}
-                    else if(Touching(p,CarbineRect)) {nextEquip=1;touchPressedButtons|=BtnCarbine;}
-                    else if(Touching(p,AwmRect)) {nextEquip=2;touchPressedButtons|=BtnAwm;}
-                    else if(p.x<Screen.width*.44f && p.y<Screen.height*.65f && moveFinger<0)
-                    {moveFinger=t.fingerId;moveStart=p;}
-                    else if(!Controls(p)&&lookFinger<0){lookFinger=t.fingerId;prevLook=p;}
-                }
-                if(t.phase==TouchPhase.Ended || t.phase==TouchPhase.Canceled)
-                {
-                    if(t.fingerId==moveFinger){moveFinger=-1;move=Vector2.zero;}
-                    if(t.fingerId==lookFinger) lookFinger=-1;
+                    if(touch.fingerId==moveFinger){moveFinger=-1;move=Vector2.zero;}
+                    if(touch.fingerId==lookFinger)lookFinger=-1;
                     continue;
                 }
-                if(t.fingerId==moveFinger)
+                if(touch.phase==TouchPhase.Began)
                 {
-                    Vector2 v=Vector2.ClampMagnitude((p-moveStart)/(Screen.height*.14f),1f);
-                    move=v;moved=true;
+                    if(InCircle(p,controls.Aim)){if(GameSettings.AimMode!=1)aimToggle=!aimToggle;}
+                    else if(InCircle(p,controls.Jump))jump=true;
+                    else if(InCircle(p,controls.Crouch))crouch=!crouch;
+                    else if(InCircle(p,controls.Reload))reload=true;
+                    else if(controls.Carbine.Contains(p))nextEquip=1;
+                    else if(controls.Awm.Contains(p))nextEquip=2;
+                    else if(!InCircle(p,controls.Fire) && !InCircle(p,controls.Sprint)
+                        && controls.Safe.Contains(p) && p.y<controls.Safe.yMin+controls.Safe.height*.87f)
+                    {
+                        if(moveFinger<0 && p.x<controls.Stick.x+controls.StickRadius*2f
+                            && p.y<controls.Stick.y+controls.StickRadius*2.2f)
+                        {
+                            moveFinger=touch.fingerId;
+                            moveStart=p;
+                        }
+                        else if(lookFinger<0){lookFinger=touch.fingerId;prevLook=p;}
+                    }
                 }
-                else if(t.fingerId==lookFinger)
+                if(touch.fingerId==moveFinger)
+                {
+                    move=Vector2.ClampMagnitude((p-moveStart)/controls.StickRadius,1f);
+                    continue;
+                }
+                if(touch.fingerId==lookFinger)
                 {
                     Vector2 delta=p-prevLook;prevLook=p;
-                    look+=new Vector2(delta.x,-delta.y*(GameSettings.InvertTouch?-1:1)) * GameSettings.Touch * .0031f;
-                    looked=true;
+                    look+=new Vector2(delta.x,-delta.y*(GameSettings.InvertTouch?-1:1))*GameSettings.Touch*.0031f;
+                    continue;
                 }
-                if(Touching(p,FireRect)) fire=true;
-                if(Touching(p,AimRect)) aimHold=true;
-                if(Touching(p,SprintRect)) sprint=true;
+                if(InCircle(p,controls.Fire))fire=true;
+                if(InCircle(p,controls.Aim))aimHold=true;
+                if(InCircle(p,controls.Sprint))sprint=true;
             }
             if(moveFinger<0)move=Vector2.zero;
             if(GameSettings.AutoSprint && move.y>.83f) sprint=true;
@@ -103,11 +141,11 @@ namespace SaltLine
                 Vector3 speed=Input.gyro.rotationRateUnbiased;
                 look+=new Vector2(-speed.y,speed.x)*Time.deltaTime*GameSettings.GyroGain;
             }
-            if(Input.touchCount==0) touchPressedButtons=0;
         }
-        public static Vector2 GetLook() {Read();Vector2 output=look;look=Vector2.zero;return output;}
+        public static Vector2 GetLook() {if(GameplayBlocked)return Vector2.zero;Read();Vector2 output=look;look=Vector2.zero;return output;}
         public static PlayerInput GetMovement(int sequence,float yaw,float pitch)
         {
+            if(GameplayBlocked)return new PlayerInput {sequence=sequence,yaw=yaw,pitch=pitch};
             Read();
             byte flags=0;
             if(jump)flags|=Rulebook.Jump;
@@ -120,26 +158,102 @@ namespace SaltLine
             jump=false;reload=false;nextEquip=0;
             return p;
         }
-        private GUIStyle touchStyle;
-        private void OnGUI()
+        GUIStyle touchStyle;
+        Texture2D disc, rim;
+        static readonly Color Glass=new Color(.041f,.082f,.10f);
+        static readonly Color Edge=new Color(.65f,.81f,.83f);
+        static readonly Color Active=new Color(.99f,.69f,.34f);
+
+        void OnDestroy()
         {
-            if(!active || !Application.isMobilePlatform) return;
-            float alpha=PlayerPrefs.GetFloat("hudAlpha",.68f);
-            if(touchStyle==null)touchStyle=new GUIStyle(GUI.skin.box);
-            touchStyle.fontSize=Mathf.RoundToInt(Mathf.Clamp(Screen.height*.032f,18f,32f));
-            touchStyle.alignment=TextAnchor.MiddleCenter;
-            Color old=GUI.color;GUI.color=new Color(.92f,.96f,1f,alpha);
-            ButtonBox(FireRect,"射击");ButtonBox(AimRect,"开镜");ButtonBox(JumpRect,"跳跃");
-            ButtonBox(CrouchRect,"蹲下");ButtonBox(ReloadRect,"换弹");
-            ButtonBox(CarbineRect,"DL-24");ButtonBox(AwmRect,"AWM");ButtonBox(SprintRect,"冲刺");
-            ButtonBox(RectBL(.045f,.06f,.22f,.28f),"移动摇杆");
-            GUI.color=old;
+            if(disc!=null)Destroy(disc);
+            if(rim!=null)Destroy(rim);
+            if(Instance==this)Instance=null;
         }
-        private void ButtonBox(Rect source,string label)
+
+        static Texture2D CircleMask(bool outline)
         {
-            // IMGUI coordinates start at upper left; touch input starts at lower left.
-            var r=new Rect(source.x,Screen.height-source.y-source.height,source.width,source.height);
-            GUI.Box(r,label,touchStyle);
+            const int size=96;
+            var texture=new Texture2D(size,size,TextureFormat.RGBA32,false);
+            var pixels=new Color32[size*size];
+            for(int y=0;y<size;y++)
+                for(int x=0;x<size;x++)
+                {
+                    float distance=new Vector2(x-(size-1)*.5f,y-(size-1)*.5f).magnitude;
+                    float alpha=Mathf.Clamp01(47.5f-distance);
+                    if(outline)alpha*=Mathf.Clamp01(distance-44.5f);
+                    pixels[y*size+x]=new Color32(255,255,255,(byte)Mathf.RoundToInt(255*alpha));
+                }
+            texture.SetPixels32(pixels);
+            texture.Apply(false,true);
+            return texture;
         }
+
+        void OnGUI()
+        {
+            if(!active || GameplayBlocked || !Application.isMobilePlatform || Event.current.type!=EventType.Repaint)return;
+            var controls=Layout();
+            float alpha=Mathf.Clamp(PlayerPrefs.GetFloat("hudAlpha",.68f),.24f,1f);
+            if(touchStyle==null)
+                touchStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontStyle=FontStyle.Bold,wordWrap=false};
+            if(disc==null){disc=CircleMask(false);rim=CircleMask(true);}
+            touchStyle.fontSize=Mathf.RoundToInt(Mathf.Clamp(controls.Fire.width*.19f,13f,34f));
+            Color previous=GUI.color;
+            DrawKey(controls.Fire,"射击",fire,alpha,true);
+            DrawKey(controls.Aim,"开镜",Aiming,alpha);
+            DrawKey(controls.Jump,"跳跃",jump,alpha);
+            DrawKey(controls.Crouch,"蹲下",crouch,alpha);
+            DrawKey(controls.Reload,"换弹",reload,alpha);
+            DrawKey(controls.Sprint,"疾跑",sprint,alpha);
+
+            byte selected=0;
+            foreach(var actor in NetworkFpsActor.All)
+                if(actor!=null&&actor.IsOwner){selected=actor.State.weapon;break;}
+            DrawWeapon(controls.Carbine,"DL-24",selected==0,alpha);
+            DrawWeapon(controls.Awm,"AWM",selected==1,alpha);
+
+            Vector2 origin=moveFinger<0?controls.Stick:moveStart;
+            float radius=controls.StickRadius;
+            origin.x=Mathf.Clamp(origin.x,controls.Safe.xMin+radius,controls.Safe.xMax-radius);
+            origin.y=Mathf.Clamp(origin.y,controls.Safe.yMin+radius,controls.Safe.yMax-radius);
+            Rect stick=GuiRect(Centered(origin.x,origin.y,2f*radius,2f*radius));
+            Tint(stick,disc,Glass,alpha*.72f);
+            Tint(stick,rim,Edge,alpha*.72f);
+            Vector2 knob=origin+move*radius*.66f;
+            Tint(GuiRect(Centered(knob.x,knob.y,radius*.73f,radius*.73f)),disc,
+                moveFinger<0?Edge:Active,alpha*.9f);
+            GUI.color=previous;
+        }
+
+        void DrawKey(Rect screenRect,string label,bool pressed,float alpha,bool main=false)
+        {
+            Rect rect=GuiRect(screenRect);
+            Tint(rect,disc,pressed||main?Active:Glass,pressed?alpha:main?alpha*.69f:alpha*.85f);
+            Tint(rect,rim,pressed||main?Active:Edge,alpha);
+            touchStyle.normal.textColor=pressed||main?Glass:Color.white;
+            GUI.color=new Color(1f,1f,1f,alpha);
+            GUI.Label(rect,label,touchStyle);
+        }
+
+        void DrawWeapon(Rect screenRect,string label,bool selected,float alpha)
+        {
+            Rect rect=GuiRect(screenRect);
+            Tint(rect,Texture2D.whiteTexture,Glass,alpha*.88f);
+            Tint(new Rect(rect.x,rect.yMax-Mathf.Max(2f,rect.height*.06f),rect.width,Mathf.Max(2f,rect.height*.06f)),
+                Texture2D.whiteTexture,selected?Active:Edge,alpha);
+            touchStyle.normal.textColor=selected?Active:Color.white;
+            GUI.color=new Color(1f,1f,1f,alpha);
+            GUI.Label(rect,label,touchStyle);
+        }
+
+        static void Tint(Rect rect,Texture texture,Color color,float alpha)
+        {
+            color.a=alpha;
+            GUI.color=color;
+            GUI.DrawTexture(rect,texture);
+        }
+
+        static Rect GuiRect(Rect screenRect) =>
+            new Rect(screenRect.x,Screen.height-screenRect.yMax,screenRect.width,screenRect.height);
     }
 }
