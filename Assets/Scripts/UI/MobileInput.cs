@@ -13,19 +13,32 @@ namespace SaltLine
         private static bool trigger;
         static readonly KeyCode[] EquipKeys={KeyCode.Alpha1,KeyCode.Alpha2,KeyCode.Alpha3,
             KeyCode.Alpha4,KeyCode.Alpha5,KeyCode.Alpha6,KeyCode.Alpha7};
-        private static int moveFinger=-1, lookFinger=-1;
-        private static Vector2 moveStart, prevLook;
+        private static int moveFinger=-1, lookFinger=-1, fireFinger=-1, aimFinger=-1, sprintFinger=-1;
+        private static float aimPressedAt;
+        private static bool aimDragged;
+        private static Vector2 moveStart;
         private static int readFrame=-1;
-        public static bool Aiming => GameSettings.AimMode==1?aimHold:GameSettings.AimMode==2?(aimHold||aimToggle):aimToggle;
-        public static void Activate() {active=true;moveFinger=lookFinger=-1;readFrame=-1;}
+        public static bool Aiming => !Application.isMobilePlatform || GameSettings.AimMode==1 ? aimHold : aimHold||aimToggle;
+        public static void Activate() { ClearTouches(); active=true; readFrame=-1; }
         public static void Activate(byte weapon){selectedWeapon=weapon;Activate();}
         public static void ShowWeapon(byte weapon){selectedWeapon=weapon;}
         public static void Deactivate()
         {
-            active=false;trigger=fire=aimHold=aimToggle=jump=crouch=sprint=reload=false;
-            move=look=Vector2.zero;moveFinger=lookFinger=-1;nextEquip=0;
+            active=false;
+            ClearTouches();
         }
+
+        static void ClearTouches()
+        {
+            trigger=fire=aimHold=aimToggle=aimDragged=jump=crouch=sprint=reload=false;
+            move=look=Vector2.zero;
+            moveFinger=lookFinger=fireFinger=aimFinger=sprintFinger=-1;
+            nextEquip=0;
+        }
+
         void Awake() {Instance=this;}
+        void OnApplicationFocus(bool focused) { if(!focused)ClearTouches(); }
+        void OnApplicationPause(bool paused) { if(paused)ClearTouches(); }
         struct TouchLayout
         {
             public Rect Safe, Aim, Fire, Jump, Crouch, Reload, Primary, Sidearm, Knife, Sprint;
@@ -93,22 +106,43 @@ namespace SaltLine
                 if(Input.GetKeyDown(KeyCode.Q))nextEquip=(byte)((selectedWeapon+1)%Weapons.Count+1);
                 return;
             }
-            fire=false;aimHold=false;sprint=false;
             var controls=Layout();
             for(int i=0;i<Input.touchCount;i++)
             {
                 Touch touch=Input.GetTouch(i);
+                int id=touch.fingerId;
                 Vector2 p=touch.position;
                 if(touch.phase==TouchPhase.Ended || touch.phase==TouchPhase.Canceled)
                 {
-                    if(touch.fingerId==moveFinger){moveFinger=-1;move=Vector2.zero;}
-                    if(touch.fingerId==lookFinger)lookFinger=-1;
+                    if(id==moveFinger){moveFinger=-1;move=Vector2.zero;}
+                    if(id==lookFinger)lookFinger=-1;
+                    if(id==fireFinger)fireFinger=-1;
+                    if(id==sprintFinger)sprintFinger=-1;
+                    if(id==aimFinger)
+                    {
+                        if(touch.phase==TouchPhase.Ended && GameSettings.AimMode==2 &&
+                            Time.unscaledTime-aimPressedAt<.22f && !aimDragged)aimToggle=!aimToggle;
+                        aimFinger=-1;
+                    }
                     continue;
                 }
                 if(touch.phase==TouchPhase.Began)
                 {
-                    if(InCircle(p,controls.Fire))trigger=true;
-                    else if(InCircle(p,controls.Aim)){if(GameSettings.AimMode!=1)aimToggle=!aimToggle;}
+                    if(InCircle(p,controls.Fire))
+                    {
+                        if(fireFinger<0){fireFinger=id;trigger=true;}
+                    }
+                    else if(InCircle(p,controls.Aim))
+                    {
+                        if(aimFinger<0)
+                        {
+                            aimFinger=id;
+                            aimPressedAt=Time.unscaledTime;
+                            aimDragged=false;
+                            if(GameSettings.AimMode==0)aimToggle=!aimToggle;
+                        }
+                    }
+                    else if(InCircle(p,controls.Sprint)){if(sprintFinger<0)sprintFinger=id;}
                     else if(InCircle(p,controls.Jump))jump=true;
                     else if(InCircle(p,controls.Crouch))crouch=!crouch;
                     else if(InCircle(p,controls.Reload))reload=true;
@@ -116,36 +150,43 @@ namespace SaltLine
                     else if(controls.Sidearm.Contains(p))nextEquip=(byte)(Weapons.FirstPistol+1);
                     else if(controls.Knife.Contains(p))nextEquip=(byte)(selectedWeapon>=Weapons.FirstKnife
                         ?Weapons.FirstKnife+(selectedWeapon-Weapons.FirstKnife+1)%3+1:Weapons.FirstKnife+1);
-                    else if(!InCircle(p,controls.Fire) && !InCircle(p,controls.Sprint)
-                        && controls.Safe.Contains(p) && p.y<controls.Safe.yMin+controls.Safe.height*.87f)
+                    else if(controls.Safe.Contains(p) && p.y<controls.Safe.yMin+controls.Safe.height*.87f)
                     {
                         if(moveFinger<0 && p.x<controls.Stick.x+controls.StickRadius*2f
                             && p.y<controls.Stick.y+controls.StickRadius*2.2f)
                         {
-                            moveFinger=touch.fingerId;
-                            moveStart=p;
+                            moveFinger=id;
+                            moveStart=GameSettings.FloatingStick?p:controls.Stick;
                         }
-                        else if(lookFinger<0){lookFinger=touch.fingerId;prevLook=p;}
+                        else if(lookFinger<0 && p.x>controls.Safe.center.x*.8f)lookFinger=id;
                     }
                 }
-                if(touch.fingerId==moveFinger)
+                if(id==moveFinger)
                 {
-                    move=Vector2.ClampMagnitude((p-moveStart)/controls.StickRadius,1f);
-                    continue;
+                    Vector2 direction=(p-moveStart)/controls.StickRadius;
+                    float dead=GameSettings.StickDeadZone;
+                    float response=Mathf.InverseLerp(dead,1f,direction.magnitude);
+                    move=direction.normalized*response;
                 }
-                if(touch.fingerId==lookFinger)
+                else if(touch.phase==TouchPhase.Moved)
                 {
-                    Vector2 delta=p-prevLook;prevLook=p;
-                    look+=new Vector2(delta.x,-delta.y*(GameSettings.InvertTouch?-1:1))*GameSettings.Touch*.0031f;
-                    continue;
+                    if(id==aimFinger && touch.deltaPosition.sqrMagnitude>1f)aimDragged=true;
+                    if(id==lookFinger || (id==fireFinger && GameSettings.FireDrag) ||
+                        (id==aimFinger && GameSettings.AimDrag))
+                    {
+                        Vector2 delta=touch.deltaPosition;
+                        float scale=720f/Mathf.Max(1f,controls.Safe.height)*.0031f;
+                        look+=new Vector2(delta.x*GameSettings.Touch,
+                            -delta.y*GameSettings.VerticalTouch*(GameSettings.InvertTouch?-1:1))*scale;
+                    }
                 }
-                if(InCircle(p,controls.Fire))fire=true;
-                if(InCircle(p,controls.Aim))aimHold=true;
-                if(InCircle(p,controls.Sprint))sprint=true;
             }
+            fire=fireFinger>=0;
+            aimHold=aimFinger>=0 && GameSettings.AimMode!=0;
+            sprint=sprintFinger>=0;
             if(moveFinger<0)move=Vector2.zero;
             if(GameSettings.AutoSprint && move.y>.83f) sprint=true;
-            if(GameSettings.Gyro>0 && (GameSettings.Gyro==2 || Aiming))
+            if(SystemInfo.supportsGyroscope && GameSettings.Gyro>0 && (GameSettings.Gyro==2 || Aiming))
             {
                 Input.gyro.enabled=true;
                 Vector3 speed=Input.gyro.rotationRateUnbiased;
