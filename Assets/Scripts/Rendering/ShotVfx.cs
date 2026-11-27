@@ -1,83 +1,157 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SaltLine
 {
-    /// <summary>
-    /// Visible, client-side-only muzzle flash, tracers and impact sparks.
-    /// This deliberately never changes hit detection, network state, or damage.
-    /// </summary>
-    public static class ShotVfx
+    public sealed class ShotVfx : MonoBehaviour
     {
-        static Material tracer;
-        static Material spark;
-        static Material GetTracer()
+        private const int PoolSize=24;
+        private static ShotVfx pool;
+        private readonly Burst[] bursts=new Burst[PoolSize];
+        private Material tracerMaterial,impactMaterial;
+        private int next;
+
+        private sealed class Burst
         {
-            if(tracer!=null)return tracer;
-            tracer=LoadMaterial("Tracer","SaltLine_Tracer_Emissive");
-            if(tracer.HasProperty("_BaseColor"))tracer.SetColor("_BaseColor",new Color(3.4f,1.7f,.35f,1));
-            return tracer;
+            public LineRenderer streak;
+            public ParticleSystem particles;
+            public Light flash;
+            public Vector3 start,end;
+            public float until,shotAt,lightUntil,segment;
         }
-        static Material GetSpark()
-        {
-            if(spark!=null)return spark;
-            spark=LoadMaterial("ImpactSparks","SaltLine_ImpactSparks");
-            if(spark.HasProperty("_BaseColor"))spark.SetColor("_BaseColor",new Color(2.1f,1.15f,.25f,1));
-            return spark;
-        }
-        static Material LoadMaterial(string assetName,string instanceName)
-        {
-            var material=Resources.Load<Material>("RuntimeMaterials/"+assetName);
-            if(material==null)
-                throw new System.InvalidOperationException("Missing generated SaltLine effect material: "+assetName);
-            return new Material(material){name=instanceName};
-        }
-        public static void Spawn(Vector3 origin,Vector3 impact)
+
+        public static void Spawn(Vector3 muzzle,Vector3 impact,bool hitSurface,WeaponClass kind,int shot)
         {
             if(!Application.isPlaying)return;
-            var go=new GameObject("Ballistic_Tracer_VisualOnly");
-            var line=go.AddComponent<LineRenderer>();
+            if(pool==null)pool=new GameObject("Shot Presentation").AddComponent<ShotVfx>();
+            pool.Play(muzzle,impact,hitSurface,kind,shot);
+        }
+
+        void Play(Vector3 muzzle,Vector3 impact,bool hitSurface,WeaponClass kind,int shot)
+        {
+            int budget=GameSettings.Quality<=1?12:PoolSize;
+            int index=next++%budget;
+            Burst burst=bursts[index]??(bursts[index]=CreateBurst());
+            float now=Time.time;
+            float length=Vector3.Distance(muzzle,impact);
+            burst.start=muzzle;
+            burst.end=impact;
+            burst.shotAt=now;
+            burst.until=now+Mathf.Clamp(length/320f,.024f,.085f);
+            burst.segment=Mathf.Min(kind==WeaponClass.Sniper?1.6f:.78f,length*.31f);
+            int period=kind==WeaponClass.Sniper?1:kind==WeaponClass.Pistol?4:3;
+            burst.streak.enabled=length>2f && shot%period==0;
+            if(burst.streak.enabled)
+            {
+                burst.streak.startWidth=kind==WeaponClass.Sniper?.012f:.008f;
+                burst.streak.endWidth=.002f;
+                UpdateStreak(burst,now);
+            }
+
+            burst.flash.transform.position=muzzle;
+            burst.flash.intensity=kind==WeaponClass.Pistol?.85f:1.25f;
+            burst.flash.enabled=GameSettings.Quality>=2 && length>.12f;
+            burst.lightUntil=now+.026f;
+
+            if(!hitSurface)return;
+            bool dust=impact.y<.035f || WorldFactory.Instance.Index==2;
+            var emit=new ParticleSystem.EmitParams
+            {
+                position=impact+(muzzle-impact).normalized*.012f,
+                startColor=dust?new Color(.66f,.58f,.46f,.9f):new Color(1f,.70f,.35f,1f),
+                startSize=dust?.061f:.019f,
+                applyShapeToPosition=false,
+            };
+            Vector3 rebound=(muzzle-impact).normalized;
+            for(int n=0;n<(GameSettings.Quality<=1?3:7);n++)
+            {
+                emit.velocity=(rebound*.48f+Vector3.up*.3f+Random.insideUnitSphere*.55f)*Random.Range(1.4f,3.2f);
+                emit.startLifetime=Random.Range(.11f,.24f);
+                burst.particles.Emit(emit,1);
+            }
+        }
+
+        Burst CreateBurst()
+        {
+            if(tracerMaterial==null)
+            {
+                tracerMaterial=MaterialInstance("Tracer",new Color(.9f,.66f,.39f,1f));
+                impactMaterial=MaterialInstance("ImpactSparks",Color.white);
+            }
+            var item=new GameObject("Shot Effect");
+            item.transform.SetParent(transform,false);
+            var line=item.AddComponent<LineRenderer>();
+            line.enabled=false;
             line.useWorldSpace=true;
             line.positionCount=2;
-            line.SetPosition(0,origin);
-            line.SetPosition(1,impact);
-            line.sharedMaterial=GetTracer();
-            line.startWidth=.027f;line.endWidth=.006f;
-            line.numCapVertices=3;
-            line.startColor=new Color(2.7f,1.65f,.4f,1);
-            line.endColor=new Color(.95f,.36f,.12f,.35f);
-            line.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            line.sharedMaterial=tracerMaterial;
+            line.startColor=new Color(1,.88f,.66f,1);
+            line.endColor=new Color(.66f,.39f,.22f,.45f);
+            line.shadowCastingMode=ShadowCastingMode.Off;
             line.receiveShadows=false;
-            Object.Destroy(go,.085f);
-            var flash=new GameObject("MuzzleFlashLight_VisualOnly");
-            flash.transform.position=origin;
-            var l=flash.AddComponent<Light>();
-            l.type=LightType.Point;
-            l.color=new Color(1f,.71f,.35f);
-            l.intensity=3.6f;l.range=3f;
-            l.shadows=LightShadows.None;
-            Object.Destroy(flash,.055f);
-            // Surface impact effect is cosmetic; the server raycast remains unchanged.
-            var sfx=new GameObject("ImpactSparks_VisualOnly");
-            sfx.transform.position=impact;
-            var particles=sfx.AddComponent<ParticleSystem>();
+
+            var emitter=new GameObject("Impact");
+            emitter.transform.SetParent(item.transform,false);
+            var particles=emitter.AddComponent<ParticleSystem>();
             particles.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
             var main=particles.main;
-            main.loop=false;main.duration=.3f;
-            main.startLifetime=new ParticleSystem.MinMaxCurve(.12f,.31f);
-            main.startSpeed=new ParticleSystem.MinMaxCurve(1.4f,3.8f);
-            main.startSize=new ParticleSystem.MinMaxCurve(.012f,.039f);
-            main.startColor=new ParticleSystem.MinMaxGradient(new Color(2.8f,1.4f,.26f,1f));
-            main.gravityModifier=.6f;
-            var emit=particles.emission;
-            emit.rateOverTime=0;
+            main.loop=true;
+            main.playOnAwake=false;
+            main.maxParticles=24;
+            main.simulationSpace=ParticleSystemSimulationSpace.World;
+            main.gravityModifier=.7f;
+            var emission=particles.emission;
+            emission.enabled=false;
             var shape=particles.shape;
-            shape.shapeType=ParticleSystemShapeType.Hemisphere;
-            shape.radius=.035f;
-            var ren=sfx.GetComponent<ParticleSystemRenderer>();
-            ren.sharedMaterial=GetSpark();
-            particles.Emit(9);
+            shape.enabled=false;
+            emitter.GetComponent<ParticleSystemRenderer>().sharedMaterial=impactMaterial;
             particles.Play();
-            Object.Destroy(sfx,.75f);
+
+            var light=item.AddComponent<Light>();
+            light.enabled=false;
+            light.type=LightType.Point;
+            light.color=new Color(1f,.72f,.43f);
+            light.range=1.6f;
+            light.shadows=LightShadows.None;
+            return new Burst {streak=line,particles=particles,flash=light};
+        }
+
+        static Material MaterialInstance(string name,Color color)
+        {
+            var material=new Material(Resources.Load<Material>("RuntimeMaterials/"+name));
+            if(material.HasProperty("_BaseColor"))material.SetColor("_BaseColor",color);
+            return material;
+        }
+
+        static void UpdateStreak(Burst burst,float now)
+        {
+            float length=Vector3.Distance(burst.start,burst.end);
+            float t=Mathf.InverseLerp(burst.shotAt,burst.until,now);
+            Vector3 direction=(burst.end-burst.start)/length;
+            float front=Mathf.Min(length,Mathf.Lerp(burst.segment,length,t));
+            burst.streak.SetPosition(0,burst.start+direction*Mathf.Max(0,front-burst.segment));
+            burst.streak.SetPosition(1,burst.start+direction*front);
+        }
+
+        void Update()
+        {
+            foreach(var burst in bursts)
+            {
+                if(burst==null)continue;
+                if(burst.streak.enabled)
+                {
+                    if(Time.time>=burst.until)burst.streak.enabled=false;
+                    else UpdateStreak(burst,Time.time);
+                }
+                if(burst.flash.enabled && Time.time>=burst.lightUntil)burst.flash.enabled=false;
+            }
+        }
+
+        void OnDestroy()
+        {
+            if(pool==this)pool=null;
+            if(tracerMaterial!=null)Destroy(tracerMaterial);
+            if(impactMaterial!=null)Destroy(impactMaterial);
         }
     }
 }
