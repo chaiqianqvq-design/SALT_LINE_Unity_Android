@@ -70,8 +70,8 @@ public static class SaltLineSetup
         var transport=managerGo.AddComponent<UnityTransport>();
         var manager=managerGo.AddComponent<NetworkManager>();
         manager.NetworkConfig.NetworkTransport=transport;
-        // The seven-item inventory changes the replicated player state.
-        manager.NetworkConfig.ProtocolVersion=3;
+        // The build and lobby share the gameplay message schema version.
+        manager.NetworkConfig.ProtocolVersion=GameLauncher.NetworkProtocol;
         manager.NetworkConfig.PlayerPrefab=player;
         manager.NetworkConfig.TickRate=Rulebook.TickRate;
         manager.NetworkConfig.EnableSceneManagement=true;
