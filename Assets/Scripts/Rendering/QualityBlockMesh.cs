@@ -65,7 +65,9 @@ namespace SaltLine
                     new Vector3(sx*a,sy*y,sz*d),new Vector3(sx*a,sy*c,sz*z));
             var mesh=new Mesh(); mesh.name="SaltLine_Bevel_Tile";
             mesh.SetVertices(verts);mesh.SetNormals(normals);mesh.SetUVs(0,uvs);mesh.SetTriangles(indices,0);
-            mesh.RecalculateBounds();return mesh;
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return mesh;
         }
     }
 }
