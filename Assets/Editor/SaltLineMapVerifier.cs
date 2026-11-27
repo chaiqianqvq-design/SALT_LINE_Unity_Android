@@ -25,7 +25,7 @@ public static class SaltLineMapVerifier
             for (int spawnIndex = 0; spawnIndex < arena.spawns.Length; spawnIndex++)
             {
                 SpawnPoint spawn = arena.spawns[spawnIndex];
-                var state = PlayerState.Spawn(spawn, Weapons.DefaultRifle(spawnIndex % 2 == 0));
+                var state = PlayerState.Spawn(spawn, (byte)(spawnIndex%Weapons.FirstPistol));
                 for (int tick = 1; tick <= Rulebook.TickRate; tick++)
                     Movement.Step(ref state, new PlayerInput { sequence = tick, yaw = spawn.yaw }, arena);
                 if (Vector3.Distance(state.pos, new Vector3(spawn.x, spawn.y, spawn.z)) > .01f)

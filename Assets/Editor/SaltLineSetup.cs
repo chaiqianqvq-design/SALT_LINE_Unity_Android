@@ -106,7 +106,7 @@ public static class SaltLineSetup
         AssetDatabase.Refresh();
         // Use the same generated asset for the previous highest tier and the V7 medium preset.
         var highUrp=ConfigurePipelineAsset(V7MediumUrpPath,renderer,high:true);
-        SetupSsaoFeature(renderer);
+        ConfigureAmbientOcclusion(renderer,true,"Low","Low","Depth",1.10f,.04f);
         SetupQualityPresets(highUrp);
         GraphicsSettings.defaultRenderPipeline=urp;
         int activeQuality=QualitySettings.GetQualityLevel();
@@ -140,14 +140,14 @@ public static class SaltLineSetup
         ConfigureQualityPreset(1,lowRenderer,1024,32f,2,2,4);
 
         var highRenderer=LoadOrCreateRenderer("SaltLineHighRenderer");
-        ConfigureAmbientOcclusion(highRenderer,true,"Medium","Medium","DepthNormals",1.55f,.060f);
-        ConfigureEnhancedPipeline(3,medium,highRenderer,2048,52f,3);
+        ConfigureAmbientOcclusion(highRenderer,true,"Medium","Low","Depth",1.38f,.062f);
+        ConfigureEnhancedPipeline(3,medium,highRenderer,2048,45f,2);
 
         var ultraRenderer=LoadOrCreateRenderer("SaltLineUltraRenderer");
-        ConfigureAmbientOcclusion(ultraRenderer,false,"High","High","DepthNormals",1.85f,.075f);
-        ConfigureEnhancedPipeline(4,medium,ultraRenderer,2048,58f,3);
-        ConfigureEnhancedPipeline(5,medium,ultraRenderer,2048,64f,4);
-        ConfigureEnhancedPipeline(6,medium,ultraRenderer,2048,72f,4);
+        ConfigureAmbientOcclusion(ultraRenderer,true,"Medium","Medium","Depth",1.62f,.077f);
+        ConfigureEnhancedPipeline(4,medium,ultraRenderer,2048,50f,3);
+        ConfigureEnhancedPipeline(5,medium,ultraRenderer,2048,58f,3);
+        ConfigureEnhancedPipeline(6,medium,ultraRenderer,2048,64f,4);
     }
 
     static void ConfigureEnhancedPipeline(int index,UniversalRenderPipelineAsset medium,
@@ -164,7 +164,8 @@ public static class SaltLineSetup
         blend.boolValue=true;
         serialized.ApplyModifiedPropertiesWithoutUndo();
         preset.mainLightShadowmapResolution=shadowResolution;
-        preset.additionalLightsShadowmapResolution=index>=4?2048:1024;
+        preset.additionalLightsShadowmapResolution=index>=5?1024:512;
+        preset.msaaSampleCount=index==6?4:2;
         preset.shadowDistance=shadowDistance;
         preset.shadowCascadeCount=cascades;
         EditorUtility.SetDirty(preset);
@@ -241,8 +242,10 @@ public static class SaltLineSetup
         if(high)
         {
             urp.mainLightShadowmapResolution=2048;
+            urp.msaaSampleCount=2;
+            urp.additionalLightsShadowmapResolution=512;
             urp.shadowCascadeCount=2;
-            urp.shadowDistance=44f;
+            urp.shadowDistance=40f;
         }
         EditorUtility.SetDirty(urp);
         return urp;
