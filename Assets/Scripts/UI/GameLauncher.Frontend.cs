@@ -144,7 +144,7 @@ namespace SaltLine
                 if (!settings) OpenSettings();
             });
             if (width > 900)
-                GUI.Label(new Rect(width - 250, 25, 224, 30), nameText, rightValueStyle);
+                GUI.Label(new Rect(width - 250, 25, 224, 30), PlayerName, rightValueStyle);
         }
 
         void DrawNav(Rect rect, string title, bool selected, Action pressed)
@@ -396,7 +396,17 @@ namespace SaltLine
             if (GUI.Button(new Rect(rect.xMax - 109, y, 87, 44), "返回", quietStyle))
                 creatingRoom = codeEntry = choosingLoadout = false;
             GUI.Label(new Rect(x, y + 62, inner, 25), "玩家代号", captionStyle);
-            nameText = GUI.TextField(new Rect(x, y + 90, inner, 42), nameText, 18);
+            var nameField=new Rect(x,y+90,inner-78,42);
+            GUI.SetNextControlName("PlayerNickname");
+            nameText=GUI.TextField(nameField,nameText,18);
+            if(nameText.Length==0 && GUI.GetNameOfFocusedControl()!="PlayerNickname")
+                GUI.Label(new Rect(x+10,y+99,inner-96,27),"输入代号",captionStyle);
+            if(GUI.Button(new Rect(nameField.xMax+8,nameField.y,70,nameField.height),"清空",quietStyle))
+            {
+                GUI.FocusControl(null);
+                nameText="";
+                SavePlayerName();
+            }
             if (codeEntry)
             {
                 GUI.Label(new Rect(x, y + 143, inner, 25), "房间码", captionStyle);
@@ -433,8 +443,7 @@ namespace SaltLine
         void SavePlayerName()
         {
             nameText = nameText.Trim();
-            if (nameText.Length == 0) nameText = "游骑兵";
-            PlayerPrefs.SetString("lobbyPlayerName", nameText);
+            PlayerPrefs.SetString(PlayerNameKey,nameText);
             PlayerPrefs.Save();
         }
 
