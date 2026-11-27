@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -23,6 +25,8 @@ namespace SaltLine
         public static bool AutoSprint { get => PlayerPrefs.GetInt("sprint",1)==1; set => PlayerPrefs.SetInt("sprint",value?1:0); }
         public static bool InvertTouch { get => PlayerPrefs.GetInt("invert",0)==1; set => PlayerPrefs.SetInt("invert",value?1:0); }
         public static int AimMode { get => Mathf.Clamp(PlayerPrefs.GetInt("aimMode",1),0,2); set => PlayerPrefs.SetInt("aimMode",Mathf.Clamp(value,0,2)); }
+        public static IReadOnlyList<int> FrameRateOptions { get; } =
+            Array.AsReadOnly(new[]{60,90,120,144,165,185});
         public static int Fps
         {
             get => ValidFps(PlayerPrefs.GetInt("fps",60));
@@ -54,7 +58,12 @@ namespace SaltLine
         public static int Gyro { get => Mathf.Clamp(PlayerPrefs.GetInt("gyro",0),0,2); set => PlayerPrefs.SetInt("gyro",Mathf.Clamp(value,0,2)); }
         public static float GyroGain { get => PlayerPrefs.GetFloat("gyroGain",1f); set=>PlayerPrefs.SetFloat("gyroGain",Mathf.Clamp(value,.25f,3f)); }
 
-        static int ValidFps(int value) => value==30||value==60||value==90||value==120 ? value : 60;
+        static int ValidFps(int value)
+        {
+            foreach(int fps in FrameRateOptions)
+                if(fps==value)return fps;
+            return FrameRateOptions[0];
+        }
 
         public static void ApplyFrameRate()
         {
