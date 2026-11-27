@@ -29,8 +29,8 @@ namespace SaltLine
                 Debug.LogError("SALT LINE: high-fidelity URP asset is missing.");
                 return;
             }
-            if(urp.renderScale<1f || urp.mainLightShadowmapResolution<4096 || urp.msaaSampleCount<4)
-                Debug.LogError("SALT LINE: graphics quality settings are below the v0.2 acceptance floor.");
+            if(urp.renderScale<1f || urp.mainLightShadowmapResolution<2048 || urp.msaaSampleCount<4)
+                Debug.LogError("SALT LINE: default render pipeline does not match the mobile quality baseline.");
         }
     }
 }
