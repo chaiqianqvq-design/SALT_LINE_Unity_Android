@@ -100,19 +100,14 @@ public static class SaltLineSetup
     }
     static void SetupPipeline()
     {
-        var renderer=AssetDatabase.LoadAssetAtPath<UniversalRendererData>("Assets/Settings/SaltLineRenderer.asset");
-        if(renderer==null)
-        {
-            renderer=ScriptableObject.CreateInstance<UniversalRendererData>();
-            AssetDatabase.CreateAsset(renderer,"Assets/Settings/SaltLineRenderer.asset");
-        }
+        var renderer=LoadOrCreateRenderer("SaltLineRenderer");
         var urp=ConfigurePipelineAsset(UrpPath,renderer,high:false);
         Directory.CreateDirectory(QualityFolder);
         AssetDatabase.Refresh();
         // Use the same generated asset for the previous highest tier and the V7 medium preset.
         var highUrp=ConfigurePipelineAsset(V7MediumUrpPath,renderer,high:true);
         SetupSsaoFeature(renderer);
-        SetupQualityPresets(renderer,highUrp);
+        SetupQualityPresets(highUrp);
         GraphicsSettings.defaultRenderPipeline=urp;
         int activeQuality=QualitySettings.GetQualityLevel();
         int highest=QualitySettings.names.Length-1;
@@ -128,22 +123,74 @@ public static class SaltLineSetup
         }
         QualitySettings.SetQualityLevel(activeQuality,false);
     }
-    static void SetupQualityPresets(UniversalRendererData renderer,UniversalRenderPipelineAsset medium)
+    static UniversalRendererData LoadOrCreateRenderer(string name)
     {
-        ConfigureQualityPreset(0,renderer,.64f,512,30f,1,1,2);
-        ConfigureQualityPreset(1,renderer,.86f,2048,62f,2,2,4);
+        string path="Assets/Settings/"+name+".asset";
+        var renderer=AssetDatabase.LoadAssetAtPath<UniversalRendererData>(path);
+        if(renderer!=null)return renderer;
+        renderer=ScriptableObject.CreateInstance<UniversalRendererData>();
+        AssetDatabase.CreateAsset(renderer,path);
+        return renderer;
+    }
 
-        var high=ConfigurePipelineAsset(QualityFolder+"/Preset3.asset",renderer,high:true);
-        EditorUtility.CopySerialized(medium,high);
-        high.renderScale=1.22f;
-        high.shadowDistance=147f;
-        EditorUtility.SetDirty(high);
+    static void SetupQualityPresets(UniversalRenderPipelineAsset medium)
+    {
+        var minimalRenderer=LoadOrCreateRenderer("SaltLineMinimalRenderer");
+        var lowRenderer=LoadOrCreateRenderer("SaltLineLightweightRenderer");
+        ConfigureAmbientOcclusion(lowRenderer,true,"Low","Low","Depth",1.2f,.035f);
+        ConfigureQualityPreset(0,minimalRenderer,.64f,512,30f,1,1,2);
+        ConfigureQualityPreset(1,lowRenderer,.86f,2048,62f,2,2,4);
 
-        var ultra=ConfigurePipelineAsset(QualityFolder+"/Preset4.asset",renderer,high:true);
-        EditorUtility.CopySerialized(medium,ultra);
-        ultra.renderScale=1.35f;
-        ultra.shadowDistance=165f;
-        EditorUtility.SetDirty(ultra);
+        var highRenderer=LoadOrCreateRenderer("SaltLineHighRenderer");
+        ConfigureAmbientOcclusion(highRenderer,false,"Medium","High","DepthNormals",2.2f,.065f);
+        ConfigureEnhancedPipeline(3,medium,highRenderer,1.22f,147f);
+
+        var ultraRenderer=LoadOrCreateRenderer("SaltLineUltraRenderer");
+        ConfigureAmbientOcclusion(ultraRenderer,false,"High","High","DepthNormals",2.45f,.085f);
+        ConfigureEnhancedPipeline(4,medium,ultraRenderer,1.35f,165f);
+    }
+
+    static void ConfigureEnhancedPipeline(int index,UniversalRenderPipelineAsset medium,
+        UniversalRendererData renderer,float scale,float shadowDistance)
+    {
+        string path=QualityFolder+"/Preset"+index+".asset";
+        var preset=ConfigurePipelineAsset(path,renderer,high:true);
+        EditorUtility.CopySerialized(medium,preset);
+        preset.name="Preset"+index;
+        var serialized=new SerializedObject(preset);
+        serialized.FindProperty("m_RendererDataList").GetArrayElementAtIndex(0).objectReferenceValue=renderer;
+        var blend=serialized.FindProperty("m_ReflectionProbeBlending");
+        if(blend==null)throw new InvalidOperationException("URP reflection probe blending setting is missing");
+        blend.boolValue=true;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+        preset.renderScale=scale;
+        preset.shadowDistance=shadowDistance;
+        EditorUtility.SetDirty(preset);
+    }
+
+    static void ConfigureAmbientOcclusion(UniversalRendererData renderer,bool downsample,
+        string samples,string blur,string source,float intensity,float radius)
+    {
+        var feature=SetupSsaoFeature(renderer);
+        if(feature==null)throw new InvalidOperationException("URP ambient occlusion feature is missing");
+        var settings=new SerializedObject(feature);
+        settings.FindProperty("m_Settings.Downsample").boolValue=downsample;
+        settings.FindProperty("m_Settings.Intensity").floatValue=intensity;
+        settings.FindProperty("m_Settings.Radius").floatValue=radius;
+        SetOcclusionOption(settings,"Samples",samples);
+        SetOcclusionOption(settings,"BlurQuality",blur);
+        SetOcclusionOption(settings,"Source",source);
+        settings.ApplyModifiedPropertiesWithoutUndo();
+        EditorUtility.SetDirty(feature);
+        feature.Create();
+    }
+
+    static void SetOcclusionOption(SerializedObject feature,string field,string option)
+    {
+        var property=feature.FindProperty("m_Settings."+field);
+        int index=property==null?-1:Array.IndexOf(property.enumNames,option);
+        if(index<0)throw new InvalidOperationException("Unsupported URP ambient occlusion setting: "+field+"="+option);
+        property.enumValueIndex=index;
     }
 
     static void ConfigureQualityPreset(int index,UniversalRendererData renderer,float scale,
@@ -426,16 +473,16 @@ public static class SaltLineSetup
         volume.isGlobal=true;volume.priority=priority;volume.weight=high?0f:1f;
         volume.sharedProfile=profile;
     }
-    static void SetupSsaoFeature(UniversalRendererData renderer)
+    static ScriptableRendererFeature SetupSsaoFeature(UniversalRendererData renderer)
     {
         // Unity exposes the feature as a ScriptableRendererFeature; reflectively resolve URP's
         // concrete type because its namespace/assembly visibility varies by URP patch version.
         Type t=typeof(UniversalRendererData).Assembly.GetType("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion");
-        if(t==null){Debug.LogWarning("SSAO feature type unavailable; add Screen Space Ambient Occlusion in Renderer inspector.");return;}
+        if(t==null){Debug.LogWarning("SSAO feature type unavailable; add Screen Space Ambient Occlusion in Renderer inspector.");return null;}
         foreach(var feature in renderer.rendererFeatures)
-            if(feature!=null && feature.GetType()==t)return;
+            if(feature!=null && feature.GetType()==t)return feature;
         var added=ScriptableObject.CreateInstance(t) as ScriptableRendererFeature;
-        if(added==null){Debug.LogWarning("Could not create URP SSAO feature");return;}
+        if(added==null){Debug.LogWarning("Could not create URP SSAO feature");return null;}
         added.name="HighFidelity_SSAO";
         AssetDatabase.AddObjectToAsset(added,renderer);
         renderer.rendererFeatures.Add(added);
@@ -450,6 +497,7 @@ public static class SaltLineSetup
         }
         EditorUtility.SetDirty(renderer);
         added.Create();
+        return added;
     }
     [MenuItem("SALT LINE/2. Build Android APK")]
     public static void BuildApk()
