@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import {createHmac} from 'node:crypto';
 import {createCoordinator} from './server.mjs';
 
 test('lobby-only: create, list, join, capacity, start, resume, auth, leave',async()=>{
@@ -61,5 +62,66 @@ test('room browser reports only host-confirmed players and keeps full rooms visi
   assert.equal((await list('?view=all'))[0].players,1);
   await post(room+'/leave',{token:host.token});
   assert.deepEqual(await list('?view=all'),[]);
+ } finally {server.close();await once(server,'close');}
+});
+
+test('deployment proxy preserves the host address and direct mode ignores spoofed headers', async () => {
+  for (const loopbackProxy of [true, false]) {
+    const server=createCoordinator({port:0,host:'127.0.0.1',loopbackProxy});
+    await once(server,'listening');
+    const origin='http://127.0.0.1:'+server.address().port;
+    const create=async forwarded=>{
+      const headers={'content-type':'application/json'};
+      if(forwarded)headers['x-saltline-client-ip']=forwarded;
+      return fetch(origin+'/v1/rooms',{method:'POST',headers,
+        body:JSON.stringify({map:'tidal',capacity:2,name:'测试',port:7777,protocol:4})});
+    };
+    try {
+      assert.equal((await fetch(origin+'/healthz')).status,200);
+      if(loopbackProxy) {
+        assert.equal((await create()).status,400);
+        assert.equal((await create('192.0.2.4, 192.0.2.5')).status,400);
+      }
+      const result=await create('192.0.2.4');
+      assert.equal(result.status,201);
+      const host=await result.json();
+      assert.equal(host.hostIp,loopbackProxy?'192.0.2.4':'127.0.0.1');
+      const joined=await fetch(origin+'/v1/rooms/'+host.code+'/join',{
+        method:'POST', headers:{'content-type':'application/json','x-saltline-client-ip':'192.0.2.5'},
+        body:JSON.stringify({name:'Guest',protocol:4})
+      });
+      assert.equal(joined.status,200);
+      assert.equal((await joined.json()).hostIp,host.hostIp);
+    } finally {server.close();await once(server,'close');}
+  }
+});
+
+test('room probes require a public compatible room and a host-advertised UDP port', async () => {
+ const server=createCoordinator({port:0,host:'127.0.0.1'});
+ await once(server,'listening');
+ const base='http://127.0.0.1:'+server.address().port+'/v1/rooms';
+ const post=async(path,body)=>{
+  const r=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  return {status:r.status,...await r.json()};
+ };
+ try{
+  const open=await post('',{map:'tidal',capacity:2,port:7777,protocol:4});
+  const closed=await post('',{map:'tidal',capacity:2,port:7777,protocol:4,listed:false});
+  const openPath='/'+open.code, closedPath='/'+closed.code;
+  assert.equal((await post(openPath+'/probe',{protocol:4})).status,404);
+  await post(openPath+'/heartbeat',{token:open.token,probePort:7789});
+  assert.equal((await post(openPath+'/probe',{protocol:4})).status,404);
+  await post(openPath+'/heartbeat',{token:open.token,probePort:7778});
+  await post(closedPath+'/heartbeat',{token:closed.token,probePort:7778});
+  assert.equal((await post(closedPath+'/probe',{protocol:4})).status,404);
+  assert.equal((await post(openPath+'/probe',{protocol:3})).status,404);
+  const ticket=await post(openPath+'/probe',{protocol:4});
+  assert.equal(ticket.ok,true);
+  assert.equal(ticket.port,7778);
+  assert.equal(ticket.hostIp,'127.0.0.1');
+  const data=Buffer.from(ticket.challenge,'base64');
+  assert.equal(data.length,32);
+  assert.deepEqual(data.subarray(16),createHmac('sha256',open.token).update(data.subarray(0,16)).digest().subarray(0,16));
+  assert.ok(data.readUInt32BE(12)>Date.now()/1000);
  } finally {server.close();await once(server,'close');}
 });

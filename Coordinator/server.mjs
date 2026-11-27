@@ -1,6 +1,7 @@
 /** SALT LINE lobby-only coordinator. No movement, damage, world state, game ticks or gameplay relaying. */
 import {createServer} from 'node:http';
-import {randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
+import {isIP} from 'node:net';
+import {createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
 
 const ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const GRACE=45_000, HOST_TTL=20_000, MAX_ROOMS=128;
@@ -46,16 +47,28 @@ function memberFor(room,b)
   for(const m of room.members.values())if(safeEqual(m.token,b.token))return m;
   return null;
 }
-export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0.0.0'}={})
+const normalizeIp=value=>String(value||'').replace(/^::ffff:/i,'');
+export function createCoordinator({
+  port=Number(process.env.PORT||3001),
+  host=process.env.SALTLINE_BIND||'0.0.0.0',
+  loopbackProxy=process.env.SALTLINE_LOOPBACK_PROXY==='1'
+}={})
 {
   const rooms=new Map(), ipActions=new Map();
   const server=createServer(async(req,res)=>{
-    const ip=String(req.socket.remoteAddress||'').replace(/^::ffff:/,'');
-    if(!allow(ipActions,ip))return routeError(res,429,'rate limited');
     let url;
     try{url=new URL(req.url,'http://localhost');}catch{return routeError(res,400,'bad URL');}
     const path=url.pathname;
     if(req.method==='GET'&&path==='/healthz')return json(res,200,{ok:true,service:'lobby-only',rooms:rooms.size});
+    let ip=normalizeIp(req.socket.remoteAddress);
+    if(loopbackProxy)
+    {
+      if(ip!=='127.0.0.1'&&ip!=='::1')return routeError(res,403,'proxy required');
+      const forwarded=req.headers['x-saltline-client-ip'];
+      if(typeof forwarded!=='string'||!isIP(forwarded))return routeError(res,400,'invalid proxy address');
+      ip=normalizeIp(forwarded);
+    }
+    if(!allow(ipActions,ip))return routeError(res,429,'rate limited');
     if(req.method==='GET'&&path==='/v1/rooms')
     {
       const includeUnavailable=url.searchParams.get('view')==='all';
@@ -87,14 +100,25 @@ export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0
       let id=code();while(rooms.has(id))id=code();
       const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now(),confirmed:true};
       const r={code:id,capacity:b.capacity,map:b.map,hostId:hostMember.id,hostSeen:Date.now(),
-        endpointIp:ip,port:b.port,protocol:protocolVersion(b.protocol),listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
+        endpointIp:ip,port:b.port,protocol:protocolVersion(b.protocol),probePort:0,listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
       rooms.set(id,r);
       return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port});
     }
-    const found=path.match(/^\/v1\/rooms\/([A-Z2-9]{5})\/(join|resume|heartbeat|leave|start|approve)$/);
+    const found=path.match(/^\/v1\/rooms\/([A-Z2-9]{5})\/(join|resume|heartbeat|leave|start|approve|probe)$/);
     if(!found)return routeError(res,404,'not found');
     const r=rooms.get(found[1]),act=found[2];
     if(!r)return routeError(res,404,'room missing');
+    if(act==='probe')
+    {
+      if(!r.listed || r.probePort===0 || r.phase!=='lobby' || protocolVersion(b.protocol)!==r.protocol)
+        return routeError(res,404,'probe unavailable');
+      const host=r.members.get(r.hostId);
+      const data=randomBytes(32);
+      data.writeUInt32BE(Math.floor(Date.now()/1000)+16,12);
+      const mac=createHmac('sha256',host.token).update(data.subarray(0,16)).digest();
+      mac.copy(data,16,0,16);
+      return json(res,200,{ok:true,hostIp:r.endpointIp,port:r.probePort,challenge:data.toString('base64')});
+    }
     if(act==='join')
     {
       if(protocolVersion(b.protocol)!==r.protocol)return routeError(res,409,'incompatible version');
@@ -126,6 +150,8 @@ export function createCoordinator({port=Number(process.env.PORT||3001),host='0.0
       if(m.id===r.hostId)
       {
         r.hostSeen=m.seen;
+        if(Number.isInteger(b.probePort) && b.probePort===r.port+1 && b.probePort<=65535)
+          r.probePort=b.probePort;
         if(r.confirmRoster && Array.isArray(b.connected) && b.connected.length<=r.capacity)
           for(const member of r.members.values())
             member.confirmed=member.id===r.hostId || b.connected.some(value=>safeEqual(member.token,value));
