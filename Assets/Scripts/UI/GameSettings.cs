@@ -5,24 +5,15 @@ namespace SaltLine
 {
     public static class GameSettings
     {
-        const string QualityKey="visualQualityV7";
-        static UniversalRenderPipelineAsset customPipeline;
-        public const int CustomQuality=5;
+        const string QualityKey="visualQualitySixTiers";
+        public const int LowestQuality=1;
+        public const int HighestQuality=6;
         public static float VerticalTouch { get => PlayerPrefs.GetFloat("touchVertical",Touch); set => PlayerPrefs.SetFloat("touchVertical",Mathf.Clamp(value,.25f,3f)); }
         public static float FieldOfView { get => PlayerPrefs.GetFloat("cameraVerticalFov",76f); set => PlayerPrefs.SetFloat("cameraVerticalFov",Mathf.Clamp(value,60f,90f)); }
         public static float StickDeadZone { get => PlayerPrefs.GetFloat("stickDeadZone",.12f); set => PlayerPrefs.SetFloat("stickDeadZone",Mathf.Clamp(value,0f,.4f)); }
         public static bool FloatingStick { get => PlayerPrefs.GetInt("stickFloating",1)==1; set => PlayerPrefs.SetInt("stickFloating",value?1:0); }
         public static bool FireDrag { get => PlayerPrefs.GetInt("fireDrag",0)==1; set => PlayerPrefs.SetInt("fireDrag",value?1:0); }
         public static bool AimDrag { get => PlayerPrefs.GetInt("aimDrag",0)==1; set => PlayerPrefs.SetInt("aimDrag",value?1:0); }
-        public static float RenderScale
-        {
-            get => PlayerPrefs.GetFloat("renderScaleV7",1.15f);
-            set
-            {
-                PlayerPrefs.SetFloat("renderScaleV7",Mathf.Clamp(value,.64f,1.35f));
-                if(customPipeline!=null)customPipeline.renderScale=RenderScale;
-            }
-        }
         public static float Touch { get => PlayerPrefs.GetFloat("touch",1f); set => PlayerPrefs.SetFloat("touch",Mathf.Clamp(value,.25f,3f)); }
         public static float Scope { get => PlayerPrefs.GetFloat("scope",.55f); set => PlayerPrefs.SetFloat("scope",Mathf.Clamp(value,.2f,1.6f)); }
         public static float Mouse { get => PlayerPrefs.GetFloat("mouse",1f); set => PlayerPrefs.SetFloat("mouse",Mathf.Clamp(value,.2f,3f)); }
@@ -43,10 +34,16 @@ namespace SaltLine
         public static bool HighQuality => Quality>=2;
         public static int Quality
         {
-            get => Mathf.Clamp(PlayerPrefs.GetInt(QualityKey,2),0,CustomQuality);
+            get
+            {
+                if(PlayerPrefs.HasKey(QualityKey))
+                    return Mathf.Clamp(PlayerPrefs.GetInt(QualityKey),LowestQuality,HighestQuality);
+                int previous=PlayerPrefs.GetInt("visualQualityV7",2);
+                return previous<=0?LowestQuality:previous>=5?2:previous;
+            }
             set
             {
-                PlayerPrefs.SetInt(QualityKey,Mathf.Clamp(value,0,CustomQuality));
+                PlayerPrefs.SetInt(QualityKey,Mathf.Clamp(value,LowestQuality,HighestQuality));
                 PlayerPrefs.Save();
                 ApplyQuality();
             }
@@ -66,18 +63,11 @@ namespace SaltLine
         static void ApplyQuality()
         {
             int preset=Quality;
-            var pipeline=Resources.Load<UniversalRenderPipelineAsset>("Quality/Preset"+Mathf.Min(preset,4));
-            if(preset==CustomQuality)
-            {
-                if(customPipeline==null && pipeline!=null)
-                    customPipeline=Object.Instantiate(pipeline);
-                if(customPipeline!=null)customPipeline.renderScale=RenderScale;
-                pipeline=customPipeline;
-            }
+            var pipeline=Resources.Load<UniversalRenderPipelineAsset>("Quality/Preset"+preset);
             if(pipeline!=null)QualitySettings.renderPipeline=pipeline;
-            QualitySettings.globalTextureMipmapLimit=preset==0?2:preset==1?1:0;
-            QualitySettings.anisotropicFiltering=preset==0?AnisotropicFiltering.Enable:AnisotropicFiltering.ForceEnable;
-            QualitySettings.lodBias=preset==0?.9f:preset==1?1.4f:2.5f;
+            QualitySettings.globalTextureMipmapLimit=preset==LowestQuality?1:0;
+            QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
+            QualitySettings.lodBias=preset==LowestQuality?1.4f:2.5f;
             ApplyFrameRate();
         }
 
