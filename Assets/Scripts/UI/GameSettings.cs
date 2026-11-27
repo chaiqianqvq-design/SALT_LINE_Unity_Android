@@ -8,6 +8,29 @@ namespace SaltLine
     public static class GameSettings
     {
         const string QualityKey="visualQualitySixTiers";
+        const string ResolutionKey="sceneRenderLongEdge";
+        static UniversalRenderPipelineAsset runtimePipeline;
+        static int displayLongEdge;
+        static int resolution=ValidResolution(PlayerPrefs.GetInt(ResolutionKey,1024));
+
+        public static IReadOnlyList<int> ResolutionOptions { get; } =
+            Array.AsReadOnly(new[]{512,1024,2048});
+
+        public static int Resolution
+        {
+            get => resolution;
+            set
+            {
+                resolution=ValidResolution(value);
+                PlayerPrefs.SetInt(ResolutionKey,resolution);
+                PlayerPrefs.Save();
+                UpdateRenderScale();
+            }
+        }
+
+        public static int EffectiveResolution => runtimePipeline==null?displayLongEdge:
+            Mathf.FloorToInt(displayLongEdge*runtimePipeline.renderScale);
+
         public const int LowestQuality=1;
         public const int HighestQuality=6;
         public static float VerticalTouch { get => PlayerPrefs.GetFloat("touchVertical",Touch); set => PlayerPrefs.SetFloat("touchVertical",Mathf.Clamp(value,.25f,3f)); }
@@ -58,6 +81,21 @@ namespace SaltLine
         public static int Gyro { get => Mathf.Clamp(PlayerPrefs.GetInt("gyro",0),0,2); set => PlayerPrefs.SetInt("gyro",Mathf.Clamp(value,0,2)); }
         public static float GyroGain { get => PlayerPrefs.GetFloat("gyroGain",1f); set=>PlayerPrefs.SetFloat("gyroGain",Mathf.Clamp(value,.25f,3f)); }
 
+        static int ValidResolution(int value) => value==512 || value==2048?value:1024;
+
+        public static void RefreshResolution()
+        {
+            if(displayLongEdge!=Mathf.Max(Screen.width,Screen.height))
+                UpdateRenderScale();
+        }
+
+        static void UpdateRenderScale()
+        {
+            displayLongEdge=Mathf.Max(1,Mathf.Max(Screen.width,Screen.height));
+            if(runtimePipeline!=null)
+                runtimePipeline.renderScale=Mathf.Clamp(resolution/(float)displayLongEdge,.1f,2f);
+        }
+
         static int ValidFps(int value)
         {
             foreach(int fps in FrameRateOptions)
@@ -76,17 +114,25 @@ namespace SaltLine
         {
             int preset=Quality;
             var pipeline=Resources.Load<UniversalRenderPipelineAsset>("Quality/Preset"+preset);
-            if(pipeline!=null)QualitySettings.renderPipeline=pipeline;
+            if(pipeline!=null)
+            {
+                var previous=runtimePipeline;
+                runtimePipeline=UnityEngine.Object.Instantiate(pipeline);
+                UpdateRenderScale();
+                QualitySettings.renderPipeline=runtimePipeline;
+                if(previous!=null)UnityEngine.Object.Destroy(previous);
+            }
             QualitySettings.globalTextureMipmapLimit=preset==LowestQuality?1:0;
-            QualitySettings.anisotropicFiltering=AnisotropicFiltering.ForceEnable;
+            QualitySettings.anisotropicFiltering=preset==LowestQuality
+                ?AnisotropicFiltering.Enable:AnisotropicFiltering.ForceEnable;
             QualitySettings.lodBias=preset==LowestQuality?1.4f:2.5f;
-            ApplyFrameRate();
         }
 
         public static void Apply()
         {
             AudioListener.volume=Volume;
             ApplyQuality();
+            ApplyFrameRate();
         }
     }
 }
