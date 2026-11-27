@@ -55,6 +55,7 @@ public static class SaltLineSetup
         var sun=new GameObject("Sun");
         Light light=sun.AddComponent<Light>();
         light.type=LightType.Directional;
+        RenderSettings.sun=light;
         light.intensity=1.7f;
         light.color=new Color(1f,.91f,.78f);
         light.shadows=LightShadows.Soft;
@@ -225,9 +226,58 @@ public static class SaltLineSetup
         lens.SetFloat("_Smoothness",.42f);
         lens.EnableKeyword("_EMISSION");
         EditorUtility.SetDirty(lens);
+        BuildTidalWetFloor(lit,folder);
         AssetDatabase.SaveAssets();
         Debug.Log("SALT LINE: runtime PBR and particle shader dependencies saved for Android.");
     }
+    static void BuildTidalWetFloor(Shader lit,string folder)
+    {
+        const int size=128;
+        string maskPath=folder+"/WetFloorMask.asset";
+        var mask=AssetDatabase.LoadAssetAtPath<Texture2D>(maskPath);
+        if(mask==null)
+        {
+            mask=new Texture2D(size,size,TextureFormat.RGBA32,true,false);
+            mask.wrapMode=TextureWrapMode.Clamp;
+            mask.filterMode=FilterMode.Trilinear;
+            var pixels=new Color32[size*size];
+            for(int y=0;y<size;y++)
+                for(int x=0;x<size;x++)
+                {
+                    var uv=new Vector2((x+.5f)/size,(y+.5f)/size);
+                    float coarse=Mathf.PerlinNoise(3.8f*uv.x+4.3f,4.2f*uv.y+2f)-.5f;
+                    float fine=Mathf.PerlinNoise(13f*uv.x+1.7f,15f*uv.y+4.6f)-.5f;
+                    float edge=(uv-Vector2.one*.5f).magnitude+coarse*.22f+fine*.055f;
+                    float coverage=(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.29f,.47f,edge)))*.78f;
+                    pixels[y*size+x]=new Color32(37,43,44,(byte)Mathf.RoundToInt(255f*coverage));
+                }
+            mask.SetPixels32(pixels);
+            mask.Apply(true,false);
+            AssetDatabase.CreateAsset(mask,maskPath);
+        }
+        string path=folder+"/WetFloor.mat";
+        var water=AssetDatabase.LoadAssetAtPath<Material>(path);
+        if(water==null){water=new Material(lit);AssetDatabase.CreateAsset(water,path);}
+        water.shader=lit;
+        water.shaderKeywords=Array.Empty<string>();
+        water.SetTexture("_BaseMap",mask);
+        water.SetColor("_BaseColor",Color.white);
+        water.SetFloat("_Metallic",0f);
+        water.SetFloat("_Smoothness",.91f);
+        water.SetFloat("_Surface",1f);
+        water.SetFloat("_Blend",0f);
+        water.SetFloat("_SrcBlend",(float)BlendMode.SrcAlpha);
+        water.SetFloat("_DstBlend",(float)BlendMode.OneMinusSrcAlpha);
+        water.SetFloat("_SrcBlendAlpha",(float)BlendMode.One);
+        water.SetFloat("_DstBlendAlpha",(float)BlendMode.OneMinusSrcAlpha);
+        water.SetFloat("_ZWrite",0f);
+        water.SetOverrideTag("RenderType","Transparent");
+        water.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        water.SetShaderPassEnabled("ShadowCaster",false);
+        water.renderQueue=(int)RenderQueue.Transparent;
+        EditorUtility.SetDirty(water);
+    }
+
     static void ReimportModelsForUrp()
     {
         // glTFast caches its first pipeline selection. The initial cloud import ran
