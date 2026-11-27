@@ -6,6 +6,7 @@ using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 using UnityEngine.Networking;
+using UnityEngine.Rendering;
 
 namespace SaltLine
 {
@@ -31,17 +32,29 @@ namespace SaltLine
         public static bool Practice {get;private set;}
         public string CoordinatorUrl="http://127.0.0.1:3001";
         public ushort GamePort=7777;
-        private string nameText="游骑兵",codeText="",ipText="127.0.0.1";
-        private string status="选择训练或创建/加入房间";
+        private string nameText="游骑兵",codeText="";
+        private string status="选地图后开始训练，或进入联机大厅。";
         private string roomCode="",roomToken="",hostAddress="";
         private int mapIndex=0,capacity=8;
         private bool listed=true,showSettings=false,showPause=false,busy=false;
         private bool reconnecting=false,shouldReconnect=false;
         private Coroutine heartbeatRoutine;
         private RoomRecord[] rooms=Array.Empty<RoomRecord>();
-        private Vector2 lobbyScroll;
-        private bool showOnline;
-        private GUISkin readableSkin;
+        private Vector2 lobbyScroll,settingsScroll;
+        private bool showOnline,wasListening,lightingHigh;
+        private GUISkin menuSkin;
+        private GUIStyle titleStyle, sectionStyle, primaryStyle, selectedStyle, captionStyle;
+        private readonly List<Texture2D> uiTextures=new List<Texture2D>();
+        private Light sun;
+        private Volume highGrade;
+        private float frameSampleSeconds;
+        private int frameSampleCount, measuredFps;
+        private static readonly int[] FrameRateOptions={30,60,90,120};
+        private static readonly Color Panel=new Color(.037f,.064f,.075f,.98f);
+        private static readonly Color Card=new Color(.067f,.111f,.123f,1f);
+        private static readonly Color Accent=new Color(.99f,.68f,.34f,1f);
+        private static readonly Color Ink=new Color(.91f,.95f,.95f,1f);
+        private static readonly Color Muted=new Color(.62f,.74f,.76f,1f);
         private NetworkManager manager;
         private Camera menuCamera;
         void Awake(){Instance=this;Application.runInBackground=true;Time.fixedDeltaTime=1f/Rulebook.TickRate;}
@@ -50,6 +63,9 @@ namespace SaltLine
             Screen.orientation=ScreenOrientation.LandscapeLeft;
             GameSettings.Apply();manager=NetworkManager.Singleton;
             menuCamera=GameObject.Find("MenuCamera")?.GetComponent<Camera>();
+            sun=GameObject.Find("Sun")?.GetComponent<Light>();
+            highGrade=GameObject.Find("High_ColorGrading")?.GetComponent<Volume>();
+            SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
@@ -59,6 +75,8 @@ namespace SaltLine
         void OnDestroy()
         {
             if(manager!=null)manager.OnClientDisconnectCallback-=ClientDisconnected;
+            if(menuSkin!=null)Destroy(menuSkin);
+            foreach(var texture in uiTextures)Destroy(texture);
         }
         void ApproveConnection(NetworkManager.ConnectionApprovalRequest req, NetworkManager.ConnectionApprovalResponse response)
         {
@@ -218,119 +236,307 @@ namespace SaltLine
             roomCode="";roomToken="";Practice=false;showPause=false;busy=false;
             status="已离开对局";
         }
+        void OnApplicationFocus(bool focused)
+        {
+            if(focused)GameSettings.ApplyFrameRate();
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            if(!paused)GameSettings.ApplyFrameRate();
+        }
+
+        void SyncLighting()
+        {
+            lightingHigh=GameSettings.HighQuality;
+            if(highGrade!=null)highGrade.weight=lightingHigh?1f:0f;
+            if(sun==null)return;
+            sun.intensity=lightingHigh?2.40f:1.7f;
+            sun.shadowStrength=lightingHigh?1f:.92f;
+            sun.color=lightingHigh?new Color(1f,.88f,.70f):new Color(1f,.91f,.78f);
+        }
+
         void Update()
         {
-            if(menuCamera!=null)
+            if(manager==null)return;
+            bool listening=manager.IsListening;
+            if(wasListening!=listening)
             {
-                menuCamera.gameObject.SetActive(!manager.IsListening);
-                menuCamera.enabled=!manager.IsListening;
+                wasListening=listening;
+                showPause=false;
+                showSettings=false;
+                GameSettings.ApplyFrameRate();
             }
-            if(!manager.IsListening)MobileInput.Deactivate();
-            if(Input.GetKeyDown(KeyCode.Escape))showPause=!showPause;
+            if(menuCamera!=null && menuCamera.gameObject.activeSelf==listening)
+                menuCamera.gameObject.SetActive(!listening);
+            if(!listening)MobileInput.Deactivate();
+            if(Input.GetKeyDown(KeyCode.Escape))
+            {
+                if(showSettings)showSettings=false;
+                else if(listening)TogglePause();
+            }
+            if(lightingHigh!=GameSettings.HighQuality)SyncLighting();
+            frameSampleSeconds+=Time.unscaledDeltaTime;
+            frameSampleCount++;
+            if(frameSampleSeconds>=.5f)
+            {
+                measuredFps=Mathf.RoundToInt(frameSampleCount/frameSampleSeconds);
+                frameSampleSeconds=0;
+                frameSampleCount=0;
+            }
         }
+
+        void TogglePause()
+        {
+            showPause=!showPause;
+            showSettings=false;
+            if(showPause)MobileInput.Deactivate();
+            else if(FindLocal()!=null)MobileInput.Activate();
+        }
+
+        Texture2D Swatch(Color color)
+        {
+            var texture=new Texture2D(1,1,TextureFormat.RGBA32,false);
+            texture.SetPixel(0,0,color);
+            texture.Apply(false,true);
+            uiTextures.Add(texture);
+            return texture;
+        }
+
+        void Paint(GUIStyle style,Color fill,Color hover,Color text)
+        {
+            style.border=new RectOffset();
+            style.normal.background=Swatch(fill);
+            style.hover.background=Swatch(hover);
+            style.active.background=style.hover.background;
+            style.focused.background=style.normal.background;
+            style.normal.textColor=style.hover.textColor=style.active.textColor=style.focused.textColor=text;
+        }
+
+        void CreateMenuStyles(GUISkin source)
+        {
+            menuSkin=Instantiate(source);
+            menuSkin.label.fontSize=19;
+            menuSkin.label.wordWrap=true;
+            menuSkin.label.normal.textColor=Ink;
+            menuSkin.button.fontSize=19;
+            menuSkin.button.fontStyle=FontStyle.Bold;
+            menuSkin.button.fixedHeight=48;
+            menuSkin.button.padding=new RectOffset(12,12,6,6);
+            Paint(menuSkin.button,Card,new Color(.12f,.21f,.23f),Ink);
+            menuSkin.textField.fontSize=19;
+            menuSkin.textField.fixedHeight=42;
+            menuSkin.textField.padding=new RectOffset(12,12,9,9);
+            Paint(menuSkin.textField,new Color(.020f,.046f,.055f),Card,Ink);
+            menuSkin.toggle.fontSize=19;
+            menuSkin.toggle.normal.textColor=menuSkin.toggle.onNormal.textColor=Ink;
+            menuSkin.box.border=new RectOffset();
+            menuSkin.box.normal.background=Swatch(Panel);
+            menuSkin.box.normal.textColor=Ink;
+            primaryStyle=new GUIStyle(menuSkin.button);
+            Paint(primaryStyle,Accent,new Color(1f,.77f,.48f),Panel);
+            selectedStyle=new GUIStyle(menuSkin.button);
+            Paint(selectedStyle,new Color(.15f,.31f,.32f),new Color(.20f,.38f,.38f),Ink);
+            titleStyle=new GUIStyle(menuSkin.label){fontSize=46,fontStyle=FontStyle.Bold};
+            sectionStyle=new GUIStyle(menuSkin.label){fontSize=25,fontStyle=FontStyle.Bold};
+            captionStyle=new GUIStyle(menuSkin.label){fontSize=16};
+            captionStyle.normal.textColor=Muted;
+        }
+
         void OnGUI()
         {
             if(manager==null)return;
             Matrix4x4 oldMatrix=GUI.matrix;
             GUISkin oldSkin=GUI.skin;
-            if(readableSkin==null)
-            {
-                readableSkin=Instantiate(oldSkin);
-                readableSkin.label.fontSize=20;readableSkin.label.wordWrap=true;
-                readableSkin.button.fontSize=20;readableSkin.button.fixedHeight=44;
-                readableSkin.textField.fontSize=20;readableSkin.textField.fixedHeight=38;
-                readableSkin.toggle.fontSize=20;readableSkin.toggle.fixedHeight=36;
-                readableSkin.box.fontSize=20;
-            }
+            if(menuSkin==null)CreateMenuStyles(oldSkin);
             Rect safe=Screen.safeArea;
-            float scale=safe.height/720f;
+            float scale=Mathf.Min(safe.height/720f,safe.width/700f);
+            if(scale<=0f)return;
             GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x,Screen.height-safe.yMax,0),Quaternion.identity,new Vector3(scale,scale,1));
-            GUI.skin=readableSkin;
-            try {DrawInterface(safe.width/scale,720f);}
+            GUI.skin=menuSkin;
+            try {DrawInterface(safe.width/scale,safe.height/scale);}
             finally {GUI.matrix=oldMatrix;GUI.skin=oldSkin;}
         }
+
         void DrawInterface(float w,float h)
         {
-            if(!manager.IsListening&&!reconnecting)
+            bool inGame=manager.IsListening;
+            if(!inGame&&!reconnecting)
             {
-                GUILayout.BeginArea(new Rect(28,24,Mathf.Min(660,w-56),h-48),GUI.skin.box);
-                lobbyScroll=GUILayout.BeginScrollView(lobbyScroll);
-                GUILayout.Label("SALT LINE · 盐线");
-                GUILayout.Label("地图: "+(mapIndex==0?"铸轨街区":"沉降渠 · 潮汐泵厅"));
-                GUILayout.BeginHorizontal();if(GUILayout.Button("铸轨街区",GUILayout.Width(180))){mapIndex=0;WorldFactory.Instance.Build(mapIndex);}
-                if(GUILayout.Button("潮汐泵厅",GUILayout.Width(180))){mapIndex=1;WorldFactory.Instance.Build(mapIndex);}GUILayout.EndHorizontal();
-                if(GUILayout.Button("单人训练",GUILayout.Width(320),GUILayout.Height(44)))StartTraining();
-                GUILayout.Space(12);
-                if(GUILayout.Button(showOnline?"收起联机大厅":"联机大厅"))showOnline=!showOnline;
-                if(showOnline)
-                {
-                GUILayout.Label("玩家代号");nameText=GUILayout.TextField(nameText,18,GUILayout.Width(330));
-                GUILayout.Label("大厅协调服务 HTTPS/HTTP 地址（不是游戏服务器）");
-                CoordinatorUrl=GUILayout.TextField(CoordinatorUrl,GUILayout.Width(600));
-                GUILayout.BeginHorizontal();GUILayout.Label("容量: "+capacity,GUILayout.Width(70));capacity=Mathf.RoundToInt(GUILayout.HorizontalSlider(capacity,2,8,GUILayout.Width(200)));listed=GUILayout.Toggle(listed,"公开房间");GUILayout.EndHorizontal();
-                if(GUILayout.Button("建立联机房间（UDP "+GamePort+"）",GUILayout.Width(320),GUILayout.Height(44)))CreateRoom();
-                GUILayout.BeginHorizontal();GUILayout.Label("房码:",GUILayout.Width(60));codeText=GUILayout.TextField(codeText,5,GUILayout.Width(140));
-                if(GUILayout.Button("加入房间",GUILayout.Width(150)))JoinRoom(codeText);
-                if(GUILayout.Button("刷新公开房间",GUILayout.Width(160)))StartCoroutine(GetRooms());GUILayout.EndHorizontal();
-                foreach(var r in rooms)
-                {
-                    GUILayout.BeginHorizontal();GUILayout.Label($"{r.code}  {r.map}   {r.players}/{r.capacity}",GUILayout.Width(310));
-                    if(GUILayout.Button("加入",GUILayout.Width(70)))JoinRoom(r.code);GUILayout.EndHorizontal();
-                }
-                }
-                GUILayout.Label(status);
-                if(GUILayout.Button(showSettings?"收起设置":"操作 / 画质设置",GUILayout.Width(260)))showSettings=!showSettings;
-                if(showSettings)DrawSettings();
-                GUILayout.EndScrollView();
-                GUILayout.EndArea();
+                if(showSettings)DrawSettingsPanel(w,h);
+                else DrawLobby(w,h);
                 return;
             }
             var local=FindLocal();
             if(local!=null)
             {
-                GUILayout.BeginArea(new Rect(12,12,350,158),GUI.skin.box);
+                GUI.Box(new Rect(16,16,306,132),"");
+                GUILayout.BeginArea(new Rect(30,24,280,112));
                 var s=local.State;
-                GUILayout.Label($"HP {s.hp}   击杀 {s.kills} / 阵亡 {s.deaths}");
-                GUILayout.Label($"{(s.weapon==0?"DL-24":"AWM")}  {s.Ammo} / {s.Reserve}");
+                GUILayout.Label($"{(s.weapon==0?"DL-24":"AWM")}    {s.Ammo} / {s.Reserve}",sectionStyle);
+                GUILayout.Label($"生命 {s.hp}  ·  击杀 {s.kills}  /  阵亡 {s.deaths}");
                 if(NetworkRound.Instance!=null)
-                    GUILayout.Label($"剩余 {NetworkRound.Instance.SecondsLeft/60:00}:{NetworkRound.Instance.SecondsLeft%60:00}  阶段 {NetworkRound.Instance.Phase.Value}");
-                GUILayout.Label(roomCode==""?"单人训练":"房间码: "+roomCode);
+                    GUILayout.Label($"剩余 {NetworkRound.Instance.SecondsLeft/60:00}:{NetworkRound.Instance.SecondsLeft%60:00}   ·   {(roomCode==""?"单人训练":roomCode)}",captionStyle);
                 GUILayout.EndArea();
-                GUI.Label(new Rect(w/2-15,h/2-14,60,60),"+");
+                if(!showPause)GUI.Label(new Rect(w*.5f-5,h*.5f-13,24,30),"+");
             }
             if(manager.IsHost && !Practice && NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value!=1)
-                if(GUI.Button(new Rect(w-220,10,200,58),"房主开始对局"))StartOnlineMatch();
-            if(GUI.Button(new Rect(w-90,10,80,48),"菜单"))showPause=!showPause;
-            if(showPause)
+                if(GUI.Button(new Rect(w-316,16,190,48),"房主开始对局",primaryStyle))StartOnlineMatch();
+            if(GUI.Button(new Rect(w-108,16,92,48),"菜单"))TogglePause();
+            if(showSettings)DrawSettingsPanel(w,h);
+            else if(showPause)
             {
-                GUI.Box(new Rect(w*.36f,h*.16f,w*.28f,h*.63f),"对局菜单");
-                GUILayout.BeginArea(new Rect(w*.39f,h*.23f,w*.22f,h*.50f));
-                if(GUILayout.Button("继续",GUILayout.Height(44)))showPause=false;
-                if(GUILayout.Button("设置",GUILayout.Height(44)))showSettings=!showSettings;
-                if(showSettings)DrawSettings();
-                if(GUILayout.Button("退出对局",GUILayout.Height(44)))LeaveGame();
+                var area=new Rect((w-368)*.5f,(h-265)*.5f,368,265);
+                GUI.Box(area,"");
+                GUILayout.BeginArea(new Rect(area.x+24,area.y+16,area.width-48,area.height-32));
+                GUILayout.Label("对局菜单",sectionStyle);
+                GUILayout.Space(8);
+                if(GUILayout.Button("继续",primaryStyle))TogglePause();
+                if(GUILayout.Button("设置"))OpenSettings();
+                if(GUILayout.Button("退出对局"))LeaveGame();
                 GUILayout.EndArea();
             }
-            if(reconnecting)GUI.Label(new Rect(w/2-160,h/2-30,360,60),status);
+            if(reconnecting)GUI.Label(new Rect(w*.5f-180,h*.5f-30,360,60),status);
         }
+
+        void DrawLobby(float w,float h)
+        {
+            float width=Mathf.Min(620f,w-48f);
+            var area=new Rect(24,24,width,h-48);
+            GUI.Box(area,"");
+            GUILayout.BeginArea(new Rect(area.x+24,area.y+20,width-48,area.height-40));
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("SALT LINE",titleStyle);
+            if(GUILayout.Button("设置",GUILayout.Width(88)))OpenSettings();
+            GUILayout.EndHorizontal();
+            GUILayout.Label("盐线  /  选择作战区域",captionStyle);
+            GUILayout.Space(18);
+            lobbyScroll=GUILayout.BeginScrollView(lobbyScroll);
+            GUILayout.BeginHorizontal();
+            MapButton("铸轨街区",0);
+            MapButton("潮汐泵厅",1);
+            GUILayout.EndHorizontal();
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
+            if(GUILayout.Button("开始单人训练",primaryStyle))StartTraining();
+            if(GUILayout.Button(showOnline?"收起联机":"联机大厅"))showOnline=!showOnline;
+            GUILayout.EndHorizontal();
+            if(showOnline)
+            {
+                GUILayout.Space(16);
+                GUILayout.Label("联机大厅",sectionStyle);
+                GUILayout.Label("玩家代号",captionStyle);
+                nameText=GUILayout.TextField(nameText,18);
+                GUILayout.Label("大厅协调服务地址",captionStyle);
+                CoordinatorUrl=GUILayout.TextField(CoordinatorUrl);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"容量 {capacity}",GUILayout.Width(70));
+                capacity=Mathf.RoundToInt(GUILayout.HorizontalSlider(capacity,2,8));
+                listed=GUILayout.Toggle(listed,"公开房间",GUILayout.Width(120));
+                GUILayout.EndHorizontal();
+                if(GUILayout.Button("创建联机房间"))CreateRoom();
+                GUILayout.BeginHorizontal();
+                codeText=GUILayout.TextField(codeText,5,GUILayout.MinWidth(85));
+                if(GUILayout.Button("加入房间",GUILayout.Width(132)))JoinRoom(codeText);
+                if(GUILayout.Button("刷新房间",GUILayout.Width(132)))StartCoroutine(GetRooms());
+                GUILayout.EndHorizontal();
+                foreach(var room in rooms)
+                {
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label($"{room.code}  ·  {(room.map=="tidal"?"潮汐泵厅":"铸轨街区")}  ·  {room.players}/{room.capacity}");
+                    if(GUILayout.Button("加入",GUILayout.Width(82)))JoinRoom(room.code);
+                    GUILayout.EndHorizontal();
+                }
+            }
+            GUILayout.Space(12);
+            GUILayout.Label(status,captionStyle);
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        void MapButton(string title,int index)
+        {
+            if(GUILayout.Button(title,mapIndex==index?selectedStyle:GUI.skin.button)&&mapIndex!=index)
+            {
+                mapIndex=index;
+                WorldFactory.Instance.Build(mapIndex);
+            }
+        }
+
+        void OpenSettings()
+        {
+            settingsScroll=Vector2.zero;
+            showSettings=true;
+        }
+
+        void DrawSettingsPanel(float w,float h)
+        {
+            var area=new Rect((w-Mathf.Min(720,w-48))*.5f,24,Mathf.Min(720,w-48),h-48);
+            GUI.Box(area,"");
+            GUILayout.BeginArea(new Rect(area.x+24,area.y+20,area.width-48,area.height-40));
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("设置",titleStyle);
+            if(GUILayout.Button("返回",GUILayout.Width(96)))showSettings=false;
+            GUILayout.EndHorizontal();
+            GUILayout.Space(8);
+            settingsScroll=GUILayout.BeginScrollView(settingsScroll);
+            GUILayout.Label("画面",sectionStyle);
+            GUILayout.BeginHorizontal();
+            QualityButton("中等 · 原最高画质",false);
+            QualityButton("高 · 超采样 / 强光影",true);
+            GUILayout.EndHorizontal();
+            GUILayout.Label($"目标帧率  ·  实测 {measuredFps} FPS  ·  屏幕 {Screen.currentResolution.refreshRateRatio.value:F0} Hz",captionStyle);
+            GUILayout.BeginHorizontal();
+            foreach(int fps in FrameRateOptions)
+                if(GUILayout.Button(fps.ToString(),GameSettings.Fps==fps?selectedStyle:GUI.skin.button)&&GameSettings.Fps!=fps)
+                    GameSettings.Fps=fps;
+            GUILayout.EndHorizontal();
+            GUILayout.Space(16);
+            GUILayout.Label("操控与声音",sectionStyle);
+            float touch=Slider("触控灵敏度",GameSettings.Touch,.25f,3f);
+            if(!Mathf.Approximately(touch,GameSettings.Touch))GameSettings.Touch=touch;
+            float scope=Slider("开镜灵敏度",GameSettings.Scope,.2f,1.6f);
+            if(!Mathf.Approximately(scope,GameSettings.Scope))GameSettings.Scope=scope;
+            GUILayout.BeginHorizontal();
+            if(GUILayout.Button("开镜 · "+AimLabel(GameSettings.AimMode)))GameSettings.AimMode=(GameSettings.AimMode+1)%3;
+            if(GUILayout.Button("陀螺仪 · "+GyroLabel(GameSettings.Gyro)))GameSettings.Gyro=(GameSettings.Gyro+1)%3;
+            GUILayout.EndHorizontal();
+            bool autoSprint=GUILayout.Toggle(GameSettings.AutoSprint,"摇杆自动疾跑");
+            if(autoSprint!=GameSettings.AutoSprint)GameSettings.AutoSprint=autoSprint;
+            bool invert=GUILayout.Toggle(GameSettings.InvertTouch,"反转触控视角");
+            if(invert!=GameSettings.InvertTouch)GameSettings.InvertTouch=invert;
+            float volume=Slider("音量",GameSettings.Volume,0f,1f);
+            if(!Mathf.Approximately(volume,GameSettings.Volume))GameSettings.Volume=volume;
+            float alpha=PlayerPrefs.GetFloat("hudAlpha",.68f);
+            float nextAlpha=Slider("触控控件透明度",alpha,.24f,1f);
+            if(!Mathf.Approximately(alpha,nextAlpha))PlayerPrefs.SetFloat("hudAlpha",nextAlpha);
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        void QualityButton(string title,bool high)
+        {
+            if(GUILayout.Button(title,GameSettings.HighQuality==high?selectedStyle:GUI.skin.button)
+                && GameSettings.HighQuality!=high)
+            {
+                GameSettings.HighQuality=high;
+                SyncLighting();
+            }
+        }
+
+        float Slider(string label,float value,float min,float max)
+        {
+            GUILayout.Label($"{label}    {value:F2}",captionStyle);
+            return GUILayout.HorizontalSlider(value,min,max,GUILayout.Height(24));
+        }
+
+        static string AimLabel(int mode) => mode==0?"点击":mode==1?"按住":"混合";
+        static string GyroLabel(int mode) => mode==0?"关闭":mode==1?"开镜":"总是";
+
         NetworkFpsActor FindLocal()
         {
             foreach(var p in NetworkFpsActor.All)if(p!=null&&p.IsSpawned&&p.IsOwner)return p;
             return null;
-        }
-        void DrawSettings()
-        {
-            GUILayout.Label("触控灵敏度 "+GameSettings.Touch.ToString("F2"));GameSettings.Touch=GUILayout.HorizontalSlider(GameSettings.Touch,.25f,3f);
-            GUILayout.Label("开镜灵敏度 "+GameSettings.Scope.ToString("F2"));GameSettings.Scope=GUILayout.HorizontalSlider(GameSettings.Scope,.2f,1.6f);
-            GUILayout.Label("开镜模式 "+new[]{"点击切换","按住","混合"}[GameSettings.AimMode]);
-            if(GUILayout.Button("切换开镜模式"))GameSettings.AimMode=(GameSettings.AimMode+1)%3;
-            GameSettings.AutoSprint=GUILayout.Toggle(GameSettings.AutoSprint,"摇杆自动疾跑");
-            GameSettings.InvertTouch=GUILayout.Toggle(GameSettings.InvertTouch,"反转触控视角");
-            GUILayout.Label("陀螺仪模式 "+GameSettings.Gyro);if(GUILayout.Button("切换陀螺仪: 关/开镜/总是"))GameSettings.Gyro=(GameSettings.Gyro+1)%3;
-            GUILayout.Label("音量 "+GameSettings.Volume.ToString("F2"));GameSettings.Volume=GUILayout.HorizontalSlider(GameSettings.Volume,0,1);
-            GUILayout.Label("触控控件透明度");PlayerPrefs.SetFloat("hudAlpha",GUILayout.HorizontalSlider(PlayerPrefs.GetFloat("hudAlpha",.68f),.24f,1f));
-            if(GUILayout.Button("画质档位: "+GameSettings.Quality))GameSettings.Quality=(GameSettings.Quality+1)%Mathf.Max(1,QualitySettings.names.Length);
-            if(GUILayout.Button("目标帧率: "+GameSettings.Fps))GameSettings.Fps=GameSettings.Fps==60?90:GameSettings.Fps==90?120:30;
         }
     }
     // Reconnect identity is not based on NGO's transient client id. A token maps to a 45-second state cache.

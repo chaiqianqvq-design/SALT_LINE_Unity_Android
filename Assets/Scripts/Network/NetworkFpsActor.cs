@@ -21,14 +21,21 @@ namespace SaltLine
         private PlayerInput lastInput;
         private int nextSequence, lastAcceptedSequence, lastAppliedSequence;
         private float localYaw, localPitch;
-        private bool wantJump, wantReload, wantEquip;
-        private byte selectedEquip;
         private Camera viewCam;
         private GameObject visual;
         private Animation characterAnimation;
         private string activeClip;
-        private GameObject firstCarbine,firstAwm;
-        private int lastWeapon=-1;
+        private ViewWeapon firstCarbine,firstAwm;
+        private bool viewReady;
+        private float eyeHeight, stridePhase, weaponMotion, recoil, wallRetraction, remoteShotUntil;
+
+        private sealed class ViewWeapon
+        {
+            public GameObject Model;
+            public Vector3 HipPosition;
+            public Vector3 AimPosition;
+            public Bounds Bounds;
+        }
         private int lastSnapshotTick;
         private static readonly List<NetworkFpsActor> all = new List<NetworkFpsActor>(8);
         public static IReadOnlyList<NetworkFpsActor> All => all;
@@ -43,6 +50,12 @@ namespace SaltLine
                 visual.name="ImportedOperative";
                 visual.transform.localPosition=Vector3.zero;
                 characterAnimation=visual.GetComponentInChildren<Animation>();
+                if(characterAnimation!=null)
+                {
+                    characterAnimation.playAutomatically=false;
+                    characterAnimation.wrapMode=WrapMode.Loop;
+                    if(characterAnimation["Fire"]!=null)characterAnimation["Fire"].wrapMode=WrapMode.Once;
+                }
                 foreach(var collider in visual.GetComponentsInChildren<Collider>()) Destroy(collider);
             }
             else
@@ -81,6 +94,7 @@ namespace SaltLine
                 if(menuCamera!=null)menuCamera.SetActive(false);
                 firstCarbine=CreateFirstPersonModel("carbine",cameraObject.transform);
                 firstAwm=CreateFirstPersonModel("awm",cameraObject.transform);
+                viewReady=false;
                 MobileInput.Activate();
             }
         }
@@ -106,44 +120,132 @@ namespace SaltLine
                 float factor=aim?GameSettings.Scope:1f;
                 localYaw=Mathf.Repeat(localYaw+look.x*factor+Mathf.PI,2*Mathf.PI)-Mathf.PI;
                 localPitch=Mathf.Clamp(localPitch+look.y*factor,-1.49f,1.49f);
-                var current=IsServer?State:predicted;
-                transform.position=current.pos;
-                transform.rotation=Quaternion.Euler(0,localYaw*Mathf.Rad2Deg,0);
-                viewCam.transform.localPosition=new Vector3(0,Rulebook.EyeHeight(current.crouch),0);
-                viewCam.transform.localRotation=Quaternion.Euler(localPitch*Mathf.Rad2Deg,0,0);
-                viewCam.fieldOfView=Mathf.Lerp(viewCam.fieldOfView,aim?(current.weapon==1?25f:57f):76f,Time.deltaTime*12f);
-                if(firstCarbine!=null)firstCarbine.SetActive(current.weapon==0);
-                if(firstAwm!=null)firstAwm.SetActive(current.weapon==1);
+                UpdateLocalPresentation(IsServer?State:predicted,aim);
             }
-            else if(remoteSamples.Count>0)
+            else
             {
-                float time=Time.time-Rulebook.ViewDelay;
-                Sample a=remoteSamples[0],b=remoteSamples[remoteSamples.Count-1];
-                for(int i=0;i<remoteSamples.Count-1;i++)
-                    if(remoteSamples[i+1].received>=time) {a=remoteSamples[i];b=remoteSamples[i+1];break;}
-                float t=(b.received-a.received)<.0001f?1f:Mathf.Clamp01((time-a.received)/(b.received-a.received));
-                transform.position=Vector3.Lerp(a.state.pos,b.state.pos,t);
-                transform.rotation=Quaternion.Euler(0,Mathf.LerpAngle(a.state.yaw,b.state.yaw,t)*Mathf.Rad2Deg,0);
-                visual.SetActive(b.state.hp>0);
-                if(characterAnimation!=null && b.state.hp>0)
-                {
-                    string clip=b.state.crouch?"Crouch":Vector3.Distance(a.state.pos,b.state.pos)>.045f?"Run":"Idle";
-                    if(activeClip!=clip && characterAnimation.GetClip(clip)!=null)
-                    { characterAnimation.CrossFade(clip,.15f);activeClip=clip; }
-                }
+                UpdateRemotePresentation(IsServer?hitHistory:remoteSamples);
             }
         }
-        GameObject CreateFirstPersonModel(string id,Transform parent)
+
+        void UpdateLocalPresentation(PlayerState current,bool aim)
+        {
+            float dt=Time.deltaTime;
+            float bodyBlend=1f-Mathf.Exp(-25f*dt);
+            Vector3 previous=transform.position;
+            float desiredEye=Rulebook.EyeHeight(current.crouch);
+            bool snap=!viewReady||(previous-current.pos).sqrMagnitude>4f;
+            transform.position=snap?current.pos:Vector3.Lerp(previous,current.pos,bodyBlend);
+            eyeHeight=snap?desiredEye:Mathf.Lerp(eyeHeight,desiredEye,bodyBlend);
+            viewReady=true;
+            transform.rotation=Quaternion.Euler(0,localYaw*Mathf.Rad2Deg,0);
+            viewCam.transform.localPosition=new Vector3(0,eyeHeight,0);
+            viewCam.transform.localRotation=Quaternion.Euler(localPitch*Mathf.Rad2Deg,0,0);
+            viewCam.fieldOfView=Mathf.Lerp(viewCam.fieldOfView,aim?(current.weapon==1?25f:57f):76f,1f-Mathf.Exp(-12f*dt));
+
+            Vector3 movement=snap?Vector3.zero:transform.position-previous;
+            float speed=new Vector2(movement.x,movement.z).magnitude/Mathf.Max(.001f,dt);
+            weaponMotion=Mathf.Lerp(weaponMotion,current.grounded?Mathf.Clamp01(speed/5f):0f,bodyBlend);
+            stridePhase=Mathf.Repeat(stridePhase+dt*Mathf.Lerp(4f,11f,weaponMotion),2f*Mathf.PI);
+            recoil=Mathf.MoveTowards(recoil,0f,dt*4.5f);
+            var active=current.weapon==0?firstCarbine:firstAwm;
+            var inactive=current.weapon==0?firstAwm:firstCarbine;
+            if(inactive!=null && inactive.Model.activeSelf)inactive.Model.SetActive(false);
+            if(active==null)return;
+            float aimWeight=Mathf.InverseLerp(76f,current.weapon==1?25f:57f,viewCam.fieldOfView);
+            Vector3 bob=new Vector3(Mathf.Sin(stridePhase),Mathf.Cos(2f*stridePhase),0)*
+                (.016f*weaponMotion*(1f-.83f*aimWeight));
+            bool reloading=current.reloadUntil>current.tick;
+            Vector3 pose=Vector3.Lerp(active.HipPosition,active.AimPosition,aimWeight)+bob;
+            pose+=new Vector3(0,reloading?-.10f:0f,-.045f*recoil);
+            float clearance=WeaponClearance(active,pose);
+            wallRetraction=clearance>wallRetraction?clearance:Mathf.MoveTowards(wallRetraction,clearance,dt*2.4f);
+            float safeTravel=pose.z+active.Bounds.min.z-viewCam.nearClipPlane-.018f;
+            Vector3 finalPose=pose-Vector3.forward*Mathf.Min(wallRetraction,Mathf.Max(0,safeTravel));
+            bool visible=current.hp>0 && wallRetraction<=safeTravel &&
+                (clearance<.005f||WeaponClearance(active,finalPose)<.014f);
+            active.Model.transform.localPosition=finalPose;
+            if(active.Model.activeSelf!=visible)active.Model.SetActive(visible);
+        }
+
+        float WeaponClearance(ViewWeapon weapon,Vector3 pose)
+        {
+            // Check the muzzle-side bounds against the same map solids used by movement.
+            Vector3 from=viewCam.transform.position;
+            Bounds bounds=weapon.Bounds;
+            float end=pose.z+bounds.max.z+.025f;
+            float retraction=0f;
+            for(int sample=0;sample<5;sample++)
+            {
+                float x=sample==0?bounds.center.x:(sample%2==0?bounds.max.x:bounds.min.x);
+                float y=sample==0?bounds.center.y:(sample<=2?bounds.min.y:bounds.max.y);
+                Vector3 ray=viewCam.transform.TransformVector(new Vector3(pose.x+x,pose.y+y,end));
+                float length=ray.magnitude;
+                if(length<.001f)continue;
+                float clear=Movement.WorldRay(WorldFactory.Instance.Arena,from,ray/length,length);
+                retraction=Mathf.Max(retraction,end*(1f-clear/length));
+            }
+            return retraction;
+        }
+
+        void UpdateRemotePresentation(List<Sample> samples)
+        {
+            if(samples.Count==0)return;
+            float time=Time.time-Rulebook.ViewDelay;
+            Sample a=samples[0],b=samples[samples.Count-1];
+            for(int i=0;i<samples.Count-1;i++)
+                if(samples[i+1].received>=time){a=samples[i];b=samples[i+1];break;}
+            float span=b.received-a.received;
+            float t=span<.0001f?1f:Mathf.Clamp01((time-a.received)/span);
+            transform.position=Vector3.Lerp(a.state.pos,b.state.pos,t);
+            transform.rotation=Quaternion.Euler(0,Mathf.LerpAngle(a.state.yaw*Mathf.Rad2Deg,b.state.yaw*Mathf.Rad2Deg,t),0);
+            if(visual.activeSelf!=(b.state.hp>0))visual.SetActive(b.state.hp>0);
+            if(characterAnimation==null||b.state.hp==0)return;
+            Vector3 movement=b.state.pos-a.state.pos;
+            movement.y=0;
+            float speed=span>.0001f?movement.magnitude/span:0;
+            string clip=Time.time<remoteShotUntil?"Fire":b.state.crouch?"Crouch":speed>.6f?"Run":"Idle";
+            if(activeClip==clip)return;
+            characterAnimation.CrossFade(clip,.12f);
+            activeClip=clip;
+        }
+
+        ViewWeapon CreateFirstPersonModel(string id,Transform parent)
         {
             var prefab=Resources.Load<GameObject>("Models/"+id);
             if(prefab==null)return null;
-            var model=Instantiate(prefab,parent);
+            var model=Instantiate(prefab,parent,false);
             model.name="FirstPerson_"+id;
-            model.transform.localPosition=new Vector3(.25f,-.28f,.65f);
-            model.transform.localRotation=Quaternion.Euler(-4f,180f,0);
-            model.transform.localScale=Vector3.one*.6f;
+            model.transform.localPosition=Vector3.zero;
+            model.transform.localRotation=Quaternion.identity;
+            model.transform.localScale=Vector3.one*(id=="awm"?.50f:.58f);
+            var renderers=model.GetComponentsInChildren<Renderer>();
+            var bounds=new Bounds(Vector3.zero,Vector3.zero);
+            foreach(var renderer in renderers)
+            {
+                renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                Bounds local=renderer.localBounds;
+                for(int corner=0;corner<8;corner++)
+                {
+                    Vector3 p=new Vector3((corner&1)==0?local.min.x:local.max.x,
+                        (corner&2)==0?local.min.y:local.max.y,(corner&4)==0?local.min.z:local.max.z);
+                    bounds.Encapsulate(parent.InverseTransformPoint(renderer.transform.TransformPoint(p)));
+                }
+            }
             foreach(var collider in model.GetComponentsInChildren<Collider>())Destroy(collider);
-            return model;
+            float depth=Mathf.Max(.36f,.12f-bounds.min.z);
+            Vector3 hip=new Vector3(.23f,-.24f,depth);
+            Vector3 aim=new Vector3(0,-.065f,depth);
+            foreach(var child in model.GetComponentsInChildren<Transform>())
+            {
+                if(child.name!="ADS aperture")continue;
+                Vector3 aperture=parent.InverseTransformPoint(child.position);
+                aim.x=-aperture.x;
+                aim.y=-aperture.y-.018f;
+                break;
+            }
+            model.SetActive(false);
+            return new ViewWeapon{Model=model,HipPosition=hip,AimPosition=aim,Bounds=bounds};
         }
         void FixedUpdate()
         {
@@ -292,6 +394,13 @@ namespace SaltLine
         [Rpc(SendTo.ClientsAndHost)]
         private void ShotFxRpc(Vector3 from,Vector3 to)
         {
+            if(IsOwner)recoil=1f;
+            else
+            {
+                remoteShotUntil=Time.time+.18f;
+                if(activeClip=="Fire" && characterAnimation!=null && visual.activeInHierarchy)
+                    characterAnimation.Play("Fire",PlayMode.StopSameLayer);
+            }
             ShotVfx.Spawn(from,to);
         }
         void Respawn()
