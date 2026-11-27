@@ -78,10 +78,10 @@ namespace SaltLine
         // Gameplay tuning: values use SaltLine's HP and simulation ticks.
         static readonly WeaponSpec[] Catalog=
         {
-            new WeaponSpec("AK-47","ak47-vulcan",WeaponClass.Rifle,30,90,3,74,36,100,78f,56f,.069f,2.15f),
-            new WeaponSpec("M4A1-S","m4a1-printstream",WeaponClass.Rifle,20,80,3,69,32,90,77f,56f,.041f,1.20f),
+            new WeaponSpec("AK-47","ak47-vulcan",WeaponClass.Rifle,30,90,3,74,36,100,78f,61f,.069f,2.15f),
+            new WeaponSpec("M4A1-S","m4a1-printstream",WeaponClass.Rifle,20,80,3,69,32,90,77f,62f,.041f,1.20f),
             new WeaponSpec("AWP","awp-dragon-lore",WeaponClass.Sniper,5,20,42,105,105,140,130f,23f,.126f,4.70f),
-            new WeaponSpec("沙漠之鹰","deagle-printstream",WeaponClass.Pistol,7,35,8,65,52,110,58f,65f,.081f,3.25f),
+            new WeaponSpec("沙漠之鹰","deagle-printstream",WeaponClass.Pistol,7,35,8,65,52,110,58f,67f,.081f,3.25f),
             new WeaponSpec("蝴蝶刀","butterfly",WeaponClass.Knife,0,0,17,0,34,34,1.52f,76f,0f,0f),
             new WeaponSpec("蓝宝石爪刀","karambit-sapphire",WeaponClass.Knife,0,0,15,0,32,32,1.40f,76f,0f,0f),
             new WeaponSpec("M9 刺刀","m9",WeaponClass.Knife,0,0,20,0,40,40,1.70f,76f,0f,0f),
@@ -91,6 +91,10 @@ namespace SaltLine
         public const byte FirstPistol=3;
         public static int Count => Catalog.Length;
         public static WeaponSpec Get(int id) => Catalog[id>=0&&id<Catalog.Length?id:0];
-        public static byte DefaultRifle(bool isCt) => (byte)(isCt?1:0);
+        public static bool IsPrimary(int weapon) => weapon>=0 && weapon<FirstPistol;
+        public static byte SlotWeapon(int slot,byte primary) =>
+            slot==0?primary:slot==1?FirstPistol:FirstKnife;
+        public static bool CanEquip(byte primary,int weapon) =>
+            weapon==primary || weapon==FirstPistol || weapon==FirstKnife;
     }
 }

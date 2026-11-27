@@ -294,7 +294,7 @@ namespace SaltLine
                 lamp.color=high?Color.white:new Color(1f,.73f,.43f);
                 lamp.range=high?15f:13f;
                 lamp.intensity=high?4.2f:2.6f;
-                bool castsShadow=i==0 || i==5 || (tier>=3 && i==2) || (tier>=4 && i==7) || (tier>=5 && i==3) || (tier==6 && i==6);
+                bool castsShadow=(tier>=3 && i==0) || (tier>=4 && i==5) || (tier>=5 && i==2) || (tier==6 && i==7);
                 lamp.shadows=castsShadow?LightShadows.Soft:LightShadows.None;
                 lamp.shadowStrength=high?.78f:.52f;
             }
@@ -314,14 +314,14 @@ namespace SaltLine
                 Destroy(detailReflections);
                 detailReflections=null;
             }
-            if(tier<3)return;
+            if(tier<4)return;
 
             detailReflections=new GameObject("Local Detail Reflections");
             detailReflections.transform.SetParent(world.transform,false);
             var offset=Index==1?new Vector3(-5f,2.4f,3f):new Vector3(-6f,2.8f,7f);
             var bounds=new Vector3(Arena.width*.48f,9f,Arena.depth*.46f);
-            CreateReflectionProbe(detailReflections.transform,"Primary Materials",offset,bounds,tier>=4?512:256,1);
-            if(tier>=4)
+            CreateReflectionProbe(detailReflections.transform,"Primary Materials",offset,bounds,tier==6?512:256,1);
+            if(tier>=5)
                 CreateReflectionProbe(detailReflections.transform,"Secondary Materials",
                     new Vector3(-offset.x,offset.y,-offset.z),bounds,tier>=5?512:256,1);
             if(tier==6)

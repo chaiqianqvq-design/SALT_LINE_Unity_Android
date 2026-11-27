@@ -43,50 +43,38 @@ namespace SaltLine
         public Vector3 pos;
         public float vy, yaw, pitch;
         public bool grounded, crouch, connected;
-        public byte hp, weapon;
+        public byte hp, weapon, primary;
         public ushort kills, deaths;
-        AmmoState ak, m4, awp, pistol;
+        AmmoState primaryAmmo, pistol;
         public int reloadUntil, equipUntil, nextAttack, respawnAt, tick, ack;
         public void NetworkSerialize<T>(BufferSerializer<T> s) where T : IReaderWriter
         {
             s.SerializeValue(ref pos); s.SerializeValue(ref vy); s.SerializeValue(ref yaw);
             s.SerializeValue(ref pitch); s.SerializeValue(ref grounded); s.SerializeValue(ref crouch);
             s.SerializeValue(ref connected); s.SerializeValue(ref hp); s.SerializeValue(ref weapon);
+            s.SerializeValue(ref primary);
             s.SerializeValue(ref kills); s.SerializeValue(ref deaths);
-            ak.NetworkSerialize(s); m4.NetworkSerialize(s); awp.NetworkSerialize(s); pistol.NetworkSerialize(s);
+            primaryAmmo.NetworkSerialize(s); pistol.NetworkSerialize(s);
             s.SerializeValue(ref reloadUntil); s.SerializeValue(ref equipUntil);
             s.SerializeValue(ref nextAttack); s.SerializeValue(ref respawnAt);
             s.SerializeValue(ref tick); s.SerializeValue(ref ack);
         }
 
-        public static PlayerState Spawn(SpawnPoint sp,byte weapon)
+        public static PlayerState Spawn(SpawnPoint sp,byte primary)
         {
-            return new PlayerState { pos = new Vector3(sp.x,sp.y,sp.z),yaw=sp.yaw,
-                grounded=true,connected=true,hp=100,weapon=weapon,
-                ak=new AmmoState(0),m4=new AmmoState(1),awp=new AmmoState(2),pistol=new AmmoState(3) };
+            if(!Weapons.IsPrimary(primary))primary=0;
+            return new PlayerState { pos=new Vector3(sp.x,sp.y,sp.z),yaw=sp.yaw,
+                grounded=true,connected=true,hp=100,weapon=primary,primary=primary,
+                primaryAmmo=new AmmoState(primary),pistol=new AmmoState(Weapons.FirstPistol) };
         }
 
-        public AmmoState CurrentAmmo()
-        {
-            switch(weapon)
-            {
-                case 0:return ak;
-                case 1:return m4;
-                case 2:return awp;
-                case 3:return pistol;
-                default:return default;
-            }
-        }
+        public AmmoState CurrentAmmo() => weapon==primary?primaryAmmo:
+            weapon==Weapons.FirstPistol?pistol:default;
 
         public void SetCurrentAmmo(AmmoState value)
         {
-            switch(weapon)
-            {
-                case 0:ak=value;break;
-                case 1:m4=value;break;
-                case 2:awp=value;break;
-                case 3:pistol=value;break;
-            }
+            if(weapon==primary)primaryAmmo=value;
+            else if(weapon==Weapons.FirstPistol)pistol=value;
         }
 
         public int Ammo => CurrentAmmo().Loaded;
@@ -110,9 +98,13 @@ namespace SaltLine
             body.crouch=wantsCrouch||(body.crouch&&!CanStand(arena,body.pos));
             float height=body.crouch?CrouchedHeight:StandingHeight;
 
-            bool sprint=(input.flags&Rulebook.Sprint)!=0 && input.forward>.25f &&
-                (input.flags&(Rulebook.Aim|Rulebook.Fire))==0 && !body.crouch;
-            float speed=body.crouch?2.4f:(input.flags&Rulebook.Aim)!=0?2.9f:sprint?7.2f:4.8f;
+            WeaponClass held=Weapons.Get(body.weapon).Kind;
+            bool aiming=held!=WeaponClass.Knife && (input.flags&Rulebook.Aim)!=0;
+            bool sprint=(input.flags&Rulebook.Sprint)!=0 && input.forward>.25f && !aiming &&
+                (input.flags&Rulebook.Fire)==0 && !body.crouch;
+            float mobility=held==WeaponClass.Sniper?.88f:held==WeaponClass.Knife?1.12f:
+                held==WeaponClass.Pistol?1.05f:1f;
+            float speed=(body.crouch?2.65f:aiming?3.15f:sprint?7.35f:5.1f)*mobility;
             float length=Mathf.Max(1f,Mathf.Sqrt(input.strafe*input.strafe+input.forward*input.forward));
             float sn=Mathf.Sin(input.yaw),cs=Mathf.Cos(input.yaw);
             float dx=(cs*input.strafe+sn*input.forward)*speed*dt/length;
