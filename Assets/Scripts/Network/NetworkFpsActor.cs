@@ -55,6 +55,7 @@ namespace SaltLine
             public Vector3 AimPosition;
             public Quaternion HipRotation;
             public Quaternion AimRotation;
+            public bool HasIronSights;
             public Bounds Bounds;
             public Animation Motion;
             public Transform Action,Magazine;
@@ -284,12 +285,19 @@ namespace SaltLine
             wallWeight=Mathf.Lerp(wallWeight,compression,1f-Mathf.Exp(-(compression>wallWeight?37f:14f)*dt));
             var finalRotation=Quaternion.Euler(-62f*wallWeight,20f*wallWeight,-11f*wallWeight)*actionRotation;
             Bounds finalBounds=RotatedBounds(active.Bounds,finalRotation);
-            float travel=Mathf.Max(0f,pose.z+finalBounds.min.z-weaponCam.nearClipPlane-.026f);
+            float minDepth=weaponCam.nearClipPlane+.026f-finalBounds.min.z;
+            if(active.HasIronSights)
+            {
+                // The stock can pass behind the camera in ADS. Keep the rear sight in front.
+                float closeAim=ads*(1f-Mathf.SmoothStep(0f,1f,Mathf.Clamp01(wallWeight*5f)));
+                minDepth=Mathf.Lerp(minDepth,active.AimPosition.z-.085f,closeAim);
+            }
+            float travel=Mathf.Max(0f,pose.z-minDepth);
             Vector3 finalPose=pose+new Vector3(.055f*wallWeight,-.07f*wallWeight,0)
                 -Vector3.forward*Mathf.Min(wallRetraction,travel);
-            finalPose.z=Mathf.Max(finalPose.z,weaponCam.nearClipPlane+.026f-finalBounds.min.z);
+            finalPose.z=Mathf.Max(finalPose.z,minDepth);
             active.Model.transform.SetLocalPositionAndRotation(finalPose,finalRotation);
-            IronSightView=!spec.Melee && spec.Kind!=WeaponClass.Sniper && ads>.97f && wallWeight<.065f;
+            IronSightView=active.HasIronSights && ads>.97f && wallWeight<.065f;
             bool alive=current.hp>0;
             if(active.Model.activeSelf!=alive)active.Model.SetActive(alive);
         }
@@ -495,7 +503,8 @@ namespace SaltLine
             var hipRotation=spec.Melee?Quaternion.identity:Quaternion.Euler(-4f,pistol?-6f:-12f,-5f);
             var aim=new Vector3(-bounds.center.x,-(bounds.max.y+.008f),depth+.06f);
             var aimRotation=Quaternion.identity;
-            if(renderers.Length>0 && FindIronSights(spec.Model,out var rear,out var front))
+            bool hasIronSights=FindIronSights(spec.Model,out var rear,out var front) && renderers.Length>0;
+            if(hasIronSights)
             {
                 // Sampled from the imported weapon meshes. glTFast mirrors local X on import.
                 Transform mesh=renderers[0].transform;
@@ -504,13 +513,13 @@ namespace SaltLine
                 aimRotation=Quaternion.FromToRotation(front-rear,Vector3.forward);
                 Vector3 sight=aimRotation*rear;
                 Bounds aligned=RotatedBounds(bounds,aimRotation);
-                float aimDepth=Mathf.Max(.46f-aligned.min.z,.72f-sight.z);
+                float aimDepth=Mathf.Max(-.12f-aligned.min.z,.28f-sight.z);
                 aim=new Vector3(-sight.x,-sight.y,aimDepth);
             }
             holder.SetActive(false);
             return new ViewWeapon {
                 Model=holder,HipPosition=hip,AimPosition=aim,HipRotation=hipRotation,AimRotation=aimRotation,
-                Bounds=bounds,Motion=motion,
+                HasIronSights=hasIronSights,Bounds=bounds,Motion=motion,
                 Action=action,Magazine=magazine,
                 ActionRest=action==null?Vector3.zero:action.localPosition,
                 MagazineRest=magazine==null?Vector3.zero:magazine.localPosition,

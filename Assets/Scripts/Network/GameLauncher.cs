@@ -51,7 +51,7 @@ namespace SaltLine
         private float gamePing;
         private float samplePingAt;
         private RoomRecord[] rooms=Array.Empty<RoomRecord>();
-        private Vector2 lobbyScroll,settingsScroll;
+        private Vector2 lobbyScroll;
         private bool showOnline,wasListening;
         private int lightingTier;
         private Texture2D scopeMask;
@@ -62,7 +62,9 @@ namespace SaltLine
         private Volume highGrade;
         private float frameSampleSeconds;
         private int frameSampleCount, measuredFps;
-        private static readonly string[] SettingsTabs={"画面","操作","声音"};
+        private static readonly string[] SettingsTabs={"画面","视角","按键","陀螺仪","声音"};
+        private static readonly string[] PressModes={"点击","长按","混合"};
+        private static readonly string[] GyroModes={"关闭","开镜时","始终开启"};
         private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
         public bool GameplayOverlay => busy || reconnecting || showPause || showSettings || WaitingForMatch;
         private bool WaitingForMatch => !Practice && NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==0 && roomCode.Length>0;
@@ -761,7 +763,6 @@ namespace SaltLine
 
         void OpenSettings()
         {
-            settingsScroll=Vector2.zero;
             settingsTab=0;
             showSettings=true;
         }
@@ -781,7 +782,7 @@ namespace SaltLine
             {
                 int preset=GameSettings.LowestQuality+i;
                 bool selected=preset==GameSettings.Quality;
-                if(GUILayout.Button(QualityPresets[i],selected?selectedStyle:GUI.skin.button) && !selected)
+                if(SettingsOption(QualityPresets[i],selected) && !selected)
                 {
                     GameSettings.Quality=preset;
                     SyncLighting();
@@ -796,7 +797,7 @@ namespace SaltLine
             {
                 string label=edge==512?"低 512":edge==1024?"中 1K":"高 2K";
                 bool selected=GameSettings.Resolution==edge;
-                if(GUILayout.Button(label,selected?selectedStyle:GUI.skin.button) && !selected)
+                if(SettingsOption(label,selected) && !selected)
                     GameSettings.Resolution=edge;
             }
             GUILayout.EndHorizontal();
@@ -805,48 +806,83 @@ namespace SaltLine
             GUILayout.Label($"实测 {measuredFps} FPS    屏幕 {Screen.currentResolution.refreshRateRatio.value:F0} Hz",captionStyle);
             GUILayout.BeginHorizontal();
             foreach(int fps in GameSettings.FrameRateOptions)
-                if(GUILayout.Button(fps.ToString(),GameSettings.Fps==fps?selectedStyle:GUI.skin.button)&&GameSettings.Fps!=fps)
+                if(SettingsOption(fps.ToString(),GameSettings.Fps==fps)&&GameSettings.Fps!=fps)
                     GameSettings.Fps=fps;
             GUILayout.EndHorizontal();
         }
 
-        void DrawControlSettings()
+        void DrawViewSettings()
         {
-            if(MobileInput.Instance!=null && GUILayout.Button("编辑触控布局",primaryStyle))showHudEditor=true;
-            float fov=Slider("垂直视野",GameSettings.FieldOfView,60f,90f);
-            if(!Mathf.Approximately(fov,GameSettings.FieldOfView))GameSettings.FieldOfView=fov;
-            float vertical=Slider("垂直视角灵敏度",GameSettings.VerticalTouch,.25f,3f);
-            if(!Mathf.Approximately(vertical,GameSettings.VerticalTouch))GameSettings.VerticalTouch=vertical;
+            float fieldOfView=Slider("垂直视野",GameSettings.FieldOfView,60f,90f,1f);
+            if(!Mathf.Approximately(fieldOfView,GameSettings.FieldOfView))GameSettings.FieldOfView=fieldOfView;
             float touch=Slider("水平视角灵敏度",GameSettings.Touch,.25f,3f);
             if(!Mathf.Approximately(touch,GameSettings.Touch))GameSettings.Touch=touch;
+            float verticalTouch=Slider("垂直视角灵敏度",GameSettings.VerticalTouch,.25f,3f);
+            if(!Mathf.Approximately(verticalTouch,GameSettings.VerticalTouch))GameSettings.VerticalTouch=verticalTouch;
             float scope=Slider("开镜灵敏度",GameSettings.Scope,.2f,1.6f);
             if(!Mathf.Approximately(scope,GameSettings.Scope))GameSettings.Scope=scope;
+            bool invertTouch=SwitchRow("反转触控视角",GameSettings.InvertTouch);
+            if(invertTouch!=GameSettings.InvertTouch)GameSettings.InvertTouch=invertTouch;
+        }
+
+        void DrawButtonSettings()
+        {
+            if(MobileInput.Instance!=null && GUILayout.Button("编辑触控布局",primaryStyle,GUILayout.Height(41)))
+                showHudEditor=true;
+            int aim=ModeRow("开镜模式",PressModes,GameSettings.AimMode);
+            if(aim!=GameSettings.AimMode)GameSettings.AimMode=aim;
+            int crouch=ModeRow("蹲下模式",PressModes,GameSettings.CrouchMode);
+            if(crouch!=GameSettings.CrouchMode)GameSettings.CrouchMode=crouch;
+
             GUILayout.BeginHorizontal();
-            if(GUILayout.Button("开镜 · "+AimLabel(GameSettings.AimMode)))GameSettings.AimMode=(GameSettings.AimMode+1)%3;
-            if(GUILayout.Button("陀螺仪 · "+GyroLabel(GameSettings.Gyro)))GameSettings.Gyro=(GameSettings.Gyro+1)%3;
-            GUILayout.EndHorizontal();
-            if(GameSettings.Gyro>0)
-            {
-                float gyro=Slider("陀螺仪灵敏度",GameSettings.GyroGain,.25f,3f);
-                if(!Mathf.Approximately(gyro,GameSettings.GyroGain))GameSettings.GyroGain=gyro;
-            }
-            bool reverseGyro=GUILayout.Toggle(GameSettings.InvertGyro,"反向陀螺仪");
-            if(reverseGyro!=GameSettings.InvertGyro)GameSettings.InvertGyro=reverseGyro;
-            bool aimDrag=GUILayout.Toggle(GameSettings.AimDrag,"开镜键穿透");
+            bool aimDrag=SwitchRow("开镜键穿透",GameSettings.AimDrag);
             if(aimDrag!=GameSettings.AimDrag)GameSettings.AimDrag=aimDrag;
-            bool fireDrag=GUILayout.Toggle(GameSettings.FireDrag,"开火键穿透");
+            GUILayout.Space(8);
+            bool fireDrag=SwitchRow("开火键穿透",GameSettings.FireDrag);
             if(fireDrag!=GameSettings.FireDrag)GameSettings.FireDrag=fireDrag;
-            bool stick=GUILayout.Toggle(GameSettings.FloatingStick,"浮动摇杆");
-            if(stick!=GameSettings.FloatingStick)GameSettings.FloatingStick=stick;
-            float deadZone=Slider("摇杆死区",GameSettings.StickDeadZone,0f,.4f);
-            if(!Mathf.Approximately(deadZone,GameSettings.StickDeadZone))GameSettings.StickDeadZone=deadZone;
-            bool autoSprint=GUILayout.Toggle(GameSettings.AutoSprint,"摇杆自动疾跑");
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            bool floatingStick=SwitchRow("浮动摇杆",GameSettings.FloatingStick);
+            if(floatingStick!=GameSettings.FloatingStick)GameSettings.FloatingStick=floatingStick;
+            GUILayout.Space(8);
+            bool autoSprint=SwitchRow("摇杆自动疾跑",GameSettings.AutoSprint);
             if(autoSprint!=GameSettings.AutoSprint)GameSettings.AutoSprint=autoSprint;
-            bool invert=GUILayout.Toggle(GameSettings.InvertTouch,"反转触控视角");
-            if(invert!=GameSettings.InvertTouch)GameSettings.InvertTouch=invert;
+            GUILayout.EndHorizontal();
+            float stickDeadZone=Slider("摇杆死区",GameSettings.StickDeadZone,0f,.4f,.02f);
+            if(!Mathf.Approximately(stickDeadZone,GameSettings.StickDeadZone))GameSettings.StickDeadZone=stickDeadZone;
             float alpha=PlayerPrefs.GetFloat("hudAlpha",.68f);
-            float nextAlpha=Slider("触控按键透明度",alpha,.24f,1f);
+            float nextAlpha=Slider("按键透明度",alpha,.24f,1f);
             if(!Mathf.Approximately(alpha,nextAlpha))PlayerPrefs.SetFloat("hudAlpha",nextAlpha);
+        }
+
+        void DrawGyroSettings()
+        {
+            int mode=ModeRow("启用方式",GyroModes,GameSettings.Gyro);
+            if(mode!=GameSettings.Gyro)GameSettings.Gyro=mode;
+            if(mode==0)return;
+            float gyroGain=Slider("陀螺仪灵敏度",GameSettings.GyroGain,.25f,3f);
+            if(!Mathf.Approximately(gyroGain,GameSettings.GyroGain))GameSettings.GyroGain=gyroGain;
+            bool invertGyro=SwitchRow("反向陀螺仪",GameSettings.InvertGyro);
+            if(invertGyro!=GameSettings.InvertGyro)GameSettings.InvertGyro=invertGyro;
+        }
+
+        bool SettingsOption(string label,bool selected) =>
+            GUILayout.Button(label,selected?selectedStyle:navStyle,GUILayout.Height(40),GUILayout.ExpandWidth(true));
+
+        int ModeRow(string title,string[] choices,int selected)
+        {
+            GUILayout.Label(title,captionStyle);
+            GUILayout.BeginHorizontal();
+            for(int i=0;i<choices.Length;i++)
+                if(SettingsOption(choices[i],i==selected))selected=i;
+            GUILayout.EndHorizontal();
+            return selected;
+        }
+
+        bool SwitchRow(string label,bool enabled)
+        {
+            string state=enabled?"开":"关";
+            return SettingsOption(label+"  "+state,enabled)?!enabled:enabled;
         }
 
         void DrawAudioSettings()
@@ -859,14 +895,18 @@ namespace SaltLine
             if(!Mathf.Approximately(music,GameSettings.MusicVolume))GameSettings.MusicVolume=music;
         }
 
-        float Slider(string label,float value,float min,float max)
+        float Slider(string label,float value,float min,float max,float step=.05f)
         {
             GUILayout.Label($"{label}    {value:F2}",captionStyle);
-            return GUILayout.HorizontalSlider(value,min,max,GUILayout.Height(24));
+            GUILayout.BeginHorizontal();
+            bool decrease=GUILayout.Button("−",quietStyle,GUILayout.Width(48),GUILayout.Height(34));
+            float next=GUILayout.HorizontalSlider(value,min,max,GUILayout.Height(34),GUILayout.ExpandWidth(true));
+            bool increase=GUILayout.Button("+",quietStyle,GUILayout.Width(48),GUILayout.Height(34));
+            GUILayout.EndHorizontal();
+            if(decrease)next=value-step;
+            if(increase)next=value+step;
+            return Mathf.Clamp(next,min,max);
         }
-
-        static string AimLabel(int mode) => mode==0?"点击":mode==1?"按住":"混合";
-        static string GyroLabel(int mode) => mode==0?"关闭":mode==1?"开镜":"总是";
 
         NetworkFpsActor FindLocal()
         {
