@@ -733,9 +733,11 @@ namespace SaltLine
                 float gyro=Slider("陀螺仪灵敏度",GameSettings.GyroGain,.25f,3f);
                 if(!Mathf.Approximately(gyro,GameSettings.GyroGain))GameSettings.GyroGain=gyro;
             }
-            bool aimDrag=GUILayout.Toggle(GameSettings.AimDrag,"按住开镜键时滑动视角");
+            bool reverseGyro=GUILayout.Toggle(GameSettings.InvertGyro,"反向陀螺仪");
+            if(reverseGyro!=GameSettings.InvertGyro)GameSettings.InvertGyro=reverseGyro;
+            bool aimDrag=GUILayout.Toggle(GameSettings.AimDrag,"开镜键穿透");
             if(aimDrag!=GameSettings.AimDrag)GameSettings.AimDrag=aimDrag;
-            bool fireDrag=GUILayout.Toggle(GameSettings.FireDrag,"按住开火键时滑动视角");
+            bool fireDrag=GUILayout.Toggle(GameSettings.FireDrag,"开火键穿透");
             if(fireDrag!=GameSettings.FireDrag)GameSettings.FireDrag=fireDrag;
             bool stick=GUILayout.Toggle(GameSettings.FloatingStick,"浮动摇杆");
             if(stick!=GameSettings.FloatingStick)GameSettings.FloatingStick=stick;

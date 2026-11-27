@@ -26,7 +26,7 @@ namespace SaltLine
         private Vector2 weaponSway, swayVelocity;
         private float wallWeight, switchWeight, landing, landingVelocity;
         private bool wasGrounded;
-        private int displayedShotCount;
+        private int displayedShotCount, knifeAttackSequence;
         private int lastAudioWeapon=-1, lastReloadTick;
         private float stepDistance;
         private Vector3 audioPosition;
@@ -49,6 +49,9 @@ namespace SaltLine
             public Vector3 AimPosition;
             public Bounds Bounds;
             public Animation Motion;
+            public Transform Action,Magazine;
+            public Vector3 ActionRest,MagazineRest;
+            public Vector3 ActionDirection,MagazineDirection;
         }
         private int lastSnapshotTick;
         private static readonly List<NetworkFpsActor> all = new List<NetworkFpsActor>(8);
@@ -201,10 +204,11 @@ namespace SaltLine
                 shownWeapon=current.weapon;
                 if(viewWeapons[shownWeapon]==null)viewWeapons[shownWeapon]=CreateFirstPersonModel(spec,viewCam.transform);
                 switchWeight=1f;
-                if(viewWeapons[shownWeapon]?.Motion is Animation motion && motion.GetClip("butterfly_draw")!=null)
+                var equipped=viewWeapons[shownWeapon];
+                if(equipped!=null && current.hp>0)
                 {
-                    motion.Play("butterfly_draw");
-                    motion.PlayQueued("butterfly_idle",QueueMode.CompleteOthers);
+                    equipped.Model.SetActive(true);
+                    PlayKnifeClip(equipped.Motion,"butterfly_draw",.05f);
                 }
             }
             var active=viewWeapons[shownWeapon];
@@ -219,18 +223,36 @@ namespace SaltLine
             float equipDip=Mathf.SmoothStep(0f,1f,switchWeight);
             Vector3 bob=new Vector3(Mathf.Sin(stridePhase),Mathf.Cos(2f*stridePhase),0)*
                 (.016f*weaponMotion*(1f-.83f*ads));
-            float reloadMotion=0f;
-            if(current.reloadUntil>current.tick && spec.ReloadTicks>0)
+            float reloadPhase=current.reloadUntil>current.tick && spec.ReloadTicks>0
+                ?1f-(current.reloadUntil-current.tick)/(float)spec.ReloadTicks:0f;
+            float lower=ActionEnvelope(reloadPhase,.22f,.72f);
+            float boltKick=Mathf.SmoothStep(0f,1f,recoil);
+            if(active.Action!=null)
             {
-                float phase=1f-(current.reloadUntil-current.tick)/(float)spec.ReloadTicks;
-                reloadMotion=Mathf.Sin(Mathf.Clamp01(phase)*Mathf.PI);
+                float cycle=spec.Kind==WeaponClass.Sniper?ActionEnvelope(reloadPhase,.72f,.94f):0f;
+                active.Action.localPosition=active.ActionRest+active.ActionDirection*(.028f*boltKick+.031f*cycle);
             }
-            float swing=spec.Melee?Mathf.Sin(Mathf.Clamp01((attackUntil-Time.time)/.34f)*Mathf.PI):0f;
+            if(active.Magazine!=null)
+            {
+                float remove=ActionEnvelope(reloadPhase,.40f,.64f);
+                active.Magazine.localPosition=active.MagazineRest+active.MagazineDirection*
+                    (spec.Kind==WeaponClass.Pistol?.065f:.090f)*remove;
+            }
+
+            float knifeDuration=spec.Model=="m9"?.42f:spec.Model=="karambit-sapphire"?.33f:.36f;
+            float progress=spec.Melee && Time.time<attackUntil
+                ?1f-(attackUntil-Time.time)/knifeDuration:0f;
+            float preparation=ActionEnvelope(progress,.11f,.21f);
+            float sweep=ActionEnvelope(progress,.34f,.76f);
+            float direction=spec.Model=="karambit-sapphire"?-1f:1f;
+            float wrist=spec.Model=="butterfly"?.38f:1f;
             Vector3 pose=Vector3.Lerp(active.HipPosition,active.AimPosition,ads)+bob;
-            pose+=new Vector3(-.10f*swing-weaponSway.x*.002f,
-                landing-.19f*equipDip-.15f*reloadMotion+.045f*swing,-spec.Kick*recoil+.08f*swing);
-            var actionRotation=Quaternion.Euler(28f*reloadMotion-13f*swing+22f*equipDip-weaponSway.y*.82f,
-                42f*swing-weaponSway.x*.6f,-18f*reloadMotion);
+            pose+=new Vector3(wrist*direction*(.027f*preparation-.115f*sweep)-weaponSway.x*.002f,
+                landing-.15f*equipDip-.105f*lower+.052f*wrist*sweep,-spec.Kick*recoil+.10f*wrist*sweep);
+            var actionRotation=Quaternion.Euler(20f*lower+20f*equipDip-weaponSway.y*.82f+
+                    wrist*(12f*preparation-20f*sweep),
+                direction*wrist*(49f*sweep-17f*preparation)-weaponSway.x*.6f,
+                -15f*lower+wrist*direction*(9f*preparation-24f*sweep));
             Bounds bounds=RotatedBounds(active.Bounds,actionRotation);
             float clearance=WeaponClearance(bounds,pose);
             float compression=Mathf.InverseLerp(.015f,Mathf.Max(.19f,pose.z+bounds.max.z)*.70f,clearance);
@@ -280,6 +302,21 @@ namespace SaltLine
                 stepDistance-=stride;
                 CombatAudio.Play(CombatAudio.Cue.Step,position,local,WorldFactory.Instance.Index);
             }
+        }
+
+        static float ActionEnvelope(float progress,float peak,float release)
+        {
+            float enter=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,peak,progress));
+            float exit=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(release,1f,progress));
+            return enter*(1f-exit);
+        }
+
+        static void PlayKnifeClip(Animation motion,string clip,float blend)
+        {
+            if(motion==null || !motion.gameObject.activeInHierarchy || motion.GetClip(clip)==null)return;
+            motion.Stop();
+            motion.CrossFade(clip,blend,PlayMode.StopSameLayer);
+            motion.CrossFadeQueued("butterfly_idle",.10f,QueueMode.CompleteOthers,PlayMode.StopSameLayer);
         }
 
         static Bounds RotatedBounds(Bounds bounds,Quaternion rotation)
@@ -388,8 +425,17 @@ namespace SaltLine
             holder.layer=ViewModelLayer;
             var model=Instantiate(prefab,holder.transform,false);
             model.transform.localScale=Vector3.one*(spec.Melee?.88f:spec.Kind==WeaponClass.Sniper?.57f:.70f);
+            // The supplied firearm GLBs normalize their barrel to -Z. The view camera looks along +Z.
+            if(!spec.Melee)model.transform.localRotation=Quaternion.Euler(0f,180f,0f)*model.transform.localRotation;
             CenterItemOnGrip(model,holder.transform,spec.Melee);
-            foreach(var child in model.GetComponentsInChildren<Transform>(true)) child.gameObject.layer=ViewModelLayer;
+            Transform action=null,magazine=null;
+            foreach(var child in model.GetComponentsInChildren<Transform>(true))
+            {
+                child.gameObject.layer=ViewModelLayer;
+                if(spec.Melee)continue;
+                if(child.name=="bolt"||child.name=="slide"||child.name=="bolt_action")action=child;
+                if(child.name=="clip")magazine=child;
+            }
             var bounds=new Bounds(Vector3.zero,Vector3.zero);
             foreach(var renderer in model.GetComponentsInChildren<Renderer>())
             {
@@ -413,7 +459,14 @@ namespace SaltLine
             var hip=new Vector3(.23f,-.25f,depth);
             var aim=new Vector3(-bounds.center.x,-Mathf.Min(.16f,bounds.max.y*.83f),depth);
             holder.SetActive(false);
-            return new ViewWeapon {Model=holder,HipPosition=hip,AimPosition=aim,Bounds=bounds,Motion=motion};
+            return new ViewWeapon {
+                Model=holder,HipPosition=hip,AimPosition=aim,Bounds=bounds,Motion=motion,
+                Action=action,Magazine=magazine,
+                ActionRest=action==null?Vector3.zero:action.localPosition,
+                MagazineRest=magazine==null?Vector3.zero:magazine.localPosition,
+                ActionDirection=action==null?Vector3.zero:action.parent.InverseTransformVector(-holder.transform.forward),
+                MagazineDirection=magazine==null?Vector3.zero:magazine.parent.InverseTransformVector(-holder.transform.up)
+            };
         }
         void FixedUpdate()
         {
@@ -584,12 +637,11 @@ namespace SaltLine
             {
                 if(spec.Melee)
                 {
-                    attackUntil=Time.time+.34f;
-                    if(shownWeapon==weapon && viewWeapons[weapon]?.Motion is Animation motion &&
-                        motion.GetClip("butterfly_shoot")!=null)
+                    attackUntil=Time.time+(spec.Model=="m9"?.42f:spec.Model=="karambit-sapphire"?.33f:.36f);
+                    if(shownWeapon==weapon)
                     {
-                        motion.Play("butterfly_shoot");
-                        motion.PlayQueued("butterfly_idle",QueueMode.CompleteOthers);
+                        string clip=(knifeAttackSequence++&1)==0?"butterfly_shoot":"butterfly_shoot2";
+                        PlayKnifeClip(viewWeapons[weapon]?.Motion,clip,.025f);
                     }
                 }
                 else
