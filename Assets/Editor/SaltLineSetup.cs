@@ -135,10 +135,8 @@ public static class SaltLineSetup
 
     static void SetupQualityPresets(UniversalRenderPipelineAsset medium)
     {
-        var minimalRenderer=LoadOrCreateRenderer("SaltLineMinimalRenderer");
         var lowRenderer=LoadOrCreateRenderer("SaltLineLightweightRenderer");
         ConfigureAmbientOcclusion(lowRenderer,true,"Low","Low","Depth",1.2f,.035f);
-        ConfigureQualityPreset(0,minimalRenderer,.64f,512,30f,1,1,2);
         ConfigureQualityPreset(1,lowRenderer,.86f,2048,62f,2,2,4);
 
         var highRenderer=LoadOrCreateRenderer("SaltLineHighRenderer");
@@ -148,6 +146,8 @@ public static class SaltLineSetup
         var ultraRenderer=LoadOrCreateRenderer("SaltLineUltraRenderer");
         ConfigureAmbientOcclusion(ultraRenderer,false,"High","High","DepthNormals",2.45f,.085f);
         ConfigureEnhancedPipeline(4,medium,ultraRenderer,1.35f,165f);
+        ConfigureEnhancedPipeline(5,medium,ultraRenderer,1.40f,172f);
+        ConfigureEnhancedPipeline(6,medium,ultraRenderer,1.48f,180f);
     }
 
     static void ConfigureEnhancedPipeline(int index,UniversalRenderPipelineAsset medium,
