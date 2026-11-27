@@ -45,6 +45,8 @@ namespace SaltLine
         public bool ScopedView { get; private set; }
         public bool IronSightView { get; private set; }
         public float ReticleSpread { get; private set; }
+        public float HitMarkerUntil { get; private set; }
+        public bool HeadHit { get; private set; }
         private bool viewReady;
         private float eyeHeight, stridePhase, weaponMotion, recoil, wallRetraction, remoteShotUntil;
 
@@ -105,7 +107,7 @@ namespace SaltLine
             if(IsServer)
             {
                 SpawnPoint sp=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
-                State=PlayerState.Spawn(sp,Weapons.DefaultRifle(IsCt));
+                State=PlayerState.Spawn(sp,IsOwner?GameSettings.PrimaryWeapon:RejoinState.PrimaryFor(OwnerClientId));
                 if(RejoinState.TryResume(OwnerClientId,out var previous)) State=previous;
                 predicted=State;
                 if(IsOwner) {localYaw=State.yaw;localPitch=State.pitch;}
@@ -115,7 +117,7 @@ namespace SaltLine
                 if(!IsServer)
                 {
                     var spawn=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
-                    predicted=PlayerState.Spawn(spawn,Weapons.DefaultRifle(IsCt));
+                    predicted=PlayerState.Spawn(spawn,GameSettings.PrimaryWeapon);
                     localYaw=predicted.yaw;
                 }
                 visual.SetActive(false);
@@ -142,13 +144,16 @@ namespace SaltLine
                 var weaponData=weaponCam.GetUniversalAdditionalCameraData();
                 weaponData.renderType=CameraRenderType.Overlay;
                 weaponData.renderPostProcessing=false;
+                weaponData.renderShadows=false;
+                weaponData.requiresDepthOption=CameraOverrideOption.Off;
+                weaponData.requiresColorOption=CameraOverrideOption.Off;
                 viewCam.cullingMask&=~(1<<ViewModelLayer);
                 urpCam.cameraStack.Add(weaponCam);
 
                 var menuCamera=GameObject.Find("MenuCamera");
                 if(menuCamera!=null)menuCamera.SetActive(false);
                 viewReady=false;
-                MobileInput.Activate(Weapons.DefaultRifle(IsCt));
+                MobileInput.Activate(predicted.primary);
             }
         }
         public override void OnNetworkDespawn()
@@ -170,7 +175,11 @@ namespace SaltLine
                 if(viewCam==null) return;
                 Vector2 look=MobileInput.GetLook();
                 bool aim=MobileInput.Aiming && !Weapons.Get((IsServer?State:predicted).weapon).Melee;
-                float factor=aim?GameSettings.Scope:1f;
+                float baseFov=GameSettings.FieldOfView;
+                float visibleScale=Mathf.Tan(viewCam.fieldOfView*.5f*Mathf.Deg2Rad)/
+                    Mathf.Tan(baseFov*.5f*Mathf.Deg2Rad);
+                float factor=Mathf.Lerp(1f,Mathf.Clamp(visibleScale/.78f,.35f,1f)*GameSettings.Scope,
+                    Mathf.SmoothStep(0f,1f,sightBlend));
                 localYaw=Mathf.Repeat(localYaw+look.x*factor+Mathf.PI,2*Mathf.PI)-Mathf.PI;
                 localPitch=Mathf.Clamp(localPitch+look.y*factor,-1.49f,1.49f);
                 UpdateLocalPresentation(IsServer?State:predicted,aim,look);
@@ -194,15 +203,15 @@ namespace SaltLine
             transform.rotation=Quaternion.Euler(0,localYaw*Mathf.Rad2Deg,0);
             viewCam.transform.localPosition=new Vector3(0,eyeHeight,0);
             var spec=Weapons.Get(current.weapon);
-            MobileInput.ShowWeapon(current.weapon);
+            MobileInput.ShowWeapon(current.weapon,current.primary);
             viewLift=Mathf.MoveTowards(viewLift,0f,dt*14f);
             viewCam.transform.localRotation=Quaternion.Euler(localPitch*Mathf.Rad2Deg-viewLift,0,0);
             float baseFov=GameSettings.FieldOfView;
             float scopedFov=spec.Kind==WeaponClass.Sniper?spec.AimFov:
-                Mathf.Min(spec.AimFov,baseFov*.84f);
+                Mathf.Min(spec.AimFov,baseFov*.90f);
             PlayMovementAudio(current,transform.position,true);
             bool aiming=aim && current.hp>0 && current.reloadUntil<=current.tick;
-            sightBlend=Mathf.MoveTowards(sightBlend,aiming?1f:0f,dt*7f);
+            sightBlend=Mathf.MoveTowards(sightBlend,aiming?1f:0f,dt*(aiming?7.5f:9f));
             float ads=spec.Melee?0f:Mathf.SmoothStep(0f,1f,sightBlend);
             viewCam.fieldOfView=Mathf.Lerp(baseFov,scopedFov,ads);
 
@@ -310,7 +319,7 @@ namespace SaltLine
                 return;
             }
             if(lastAudioWeapon>=0 && state.weapon!=lastAudioWeapon)
-                CombatAudio.Play(CombatAudio.Cue.Equip,position,local,state.weapon>=Weapons.FirstKnife?1:0);
+                CombatAudio.Play(CombatAudio.Cue.Equip,position,local,state.weapon);
             lastAudioWeapon=state.weapon;
             if(state.reloadUntil>state.tick && state.reloadUntil!=lastReloadTick)
             {
@@ -646,11 +655,12 @@ namespace SaltLine
                 s.SetCurrentAmmo(ammo);
                 s.reloadUntil=0;
             }
-            if(input.equip!=0 && s.equipUntil<=tick && input.equip-1!=s.weapon)
+            int requestedWeapon=input.equip-1;
+            if(s.equipUntil<=tick && requestedWeapon!=s.weapon && Weapons.CanEquip(s.primary,requestedWeapon))
             {
-                s.weapon=(byte)(input.equip-1);
+                s.weapon=(byte)requestedWeapon;
                 shotBloom=0f;
-                s.equipUntil=tick+9;
+                s.equipUntil=tick+(s.weapon==2?8:6);
                 s.reloadUntil=0;
                 spec=Weapons.Get(s.weapon);
             }
@@ -750,7 +760,8 @@ namespace SaltLine
                 if(Mathf.Min(head,body)<nearest) {nearest=Mathf.Min(head,body);target=other;headshot=head<=body;}
             }
             bool hitSurface=target==null && nearest<gun.Range-.001f;
-            ShotFxRpc(shooter.weapon,origin,origin+dir*nearest,hitSurface);
+            byte hit=target!=null?(headshot?(byte)3:(byte)2):hitSurface?(byte)1:(byte)0;
+            ShotFxRpc(shooter.weapon,origin,origin+dir*nearest,hit);
             if(target!=null) target.Damage(headshot?gun.HeadDamage:gun.BodyDamage,this,tick);
         }
         private void Damage(int amount,NetworkFpsActor attacker,int tick)
@@ -766,11 +777,16 @@ namespace SaltLine
             State=p;
         }
         [Rpc(SendTo.ClientsAndHost)]
-        private void ShotFxRpc(byte weapon,Vector3 from,Vector3 to,bool hitSurface)
+        private void ShotFxRpc(byte weapon,Vector3 from,Vector3 to,byte hit)
         {
             var spec=Weapons.Get(weapon);
             if(IsOwner)
             {
+                if(hit>=2)
+                {
+                    HeadHit=hit==3;
+                    HitMarkerUntil=Time.unscaledTime+(HeadHit?.20f:.15f);
+                }
                 if(spec.Melee)
                 {
                     attackUntil=Time.time+(spec.Model=="m9"?.42f:spec.Model=="karambit-sapphire"?.33f:.36f);
@@ -784,7 +800,7 @@ namespace SaltLine
                 {
                     recoil=1f;
                     hudBloom=Mathf.Clamp01(hudBloom+.36f);
-                    viewLift=Mathf.Min(8f,viewLift+spec.Lift);
+                    viewLift=Mathf.Min(8f,viewLift+spec.Lift*Mathf.Lerp(1f,.81f,sightBlend));
                 }
             }
             else
@@ -808,17 +824,15 @@ namespace SaltLine
                         Movement.WorldRay(WorldFactory.Instance.Arena,from,delta/length,length)>=length-.005f)
                         muzzle=candidate;
                 }
-                ShotVfx.Spawn(muzzle,to,hitSurface,spec.Kind,++displayedShotCount);
+                ShotVfx.Spawn(muzzle,to,hit==1,spec.Kind,++displayedShotCount);
                 CombatAudio.Play(CombatAudio.Cue.Shot,muzzle,IsOwner,weapon);
-                if(IsOwner) CombatAudio.Play(CombatAudio.Cue.Casing,muzzle,false,1);
-                if(hitSurface) CombatAudio.Play(CombatAudio.Cue.Impact,to,false,WorldFactory.Instance.Index==2?2:0);
             }
         }
         void Respawn()
         {
             PlayerState s=State;
             SpawnPoint spawn=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
-            var fresh=PlayerState.Spawn(spawn,Weapons.DefaultRifle(IsCt));
+            var fresh=PlayerState.Spawn(spawn,s.primary);
             fresh.kills=s.kills;fresh.deaths=s.deaths;
             State=fresh;serverInputs.Clear();lastInput=default;
             shotBloom=0f;
@@ -827,7 +841,7 @@ namespace SaltLine
         {
             if(!IsServer) return;
             SpawnPoint sp=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
-            State=PlayerState.Spawn(sp,Weapons.DefaultRifle(IsCt));serverInputs.Clear();lastInput=default;
+            State=PlayerState.Spawn(sp,State.primary);serverInputs.Clear();lastInput=default;
             lastAcceptedSequence=0;lastAppliedSequence=0;
             shotBloom=0f;
             ResetInputSequenceRpc();
@@ -839,6 +853,7 @@ namespace SaltLine
             pending.Clear();nextSequence=0;
             predicted=State;
             viewReady=false;
+            HitMarkerUntil=0f;
             lastSnapshotTick=0;
         }
     }

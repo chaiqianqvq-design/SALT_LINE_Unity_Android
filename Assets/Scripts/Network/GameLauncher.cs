@@ -33,10 +33,10 @@ namespace SaltLine
     // Service only manages room discovery/session tokens. Gameplay always runs on the host's Android/PC client.
     public sealed partial class GameLauncher : MonoBehaviour
     {
-        public const int NetworkProtocol=4;
+        public const int NetworkProtocol=5;
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
-        public string CoordinatorUrl="http://127.0.0.1:3001";
+        private const string CoordinatorUrl="https://156.254.6.107/gameapi";
         public ushort GamePort=7777;
         private string nameText="游骑兵",codeText="";
         private string status="";
@@ -96,7 +96,6 @@ namespace SaltLine
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             nameText=PlayerPrefs.GetString("lobbyPlayerName",nameText);
-            CoordinatorUrl=PlayerPrefs.GetString("lobbyCoordinatorUrl",CoordinatorUrl);
             yield return CaptureMapPreviews();
             WorldFactory.Instance.Build(mapIndex);
             busy=false;
@@ -117,16 +116,17 @@ namespace SaltLine
             response.CreatePlayerObject=response.Approved;
             if(response.Approved)return;
             if(roomCode.Length==0 || roomToken.Length==0 || manager.ConnectedClientsIds.Count>=capacity ||
-                req.Payload==null || req.Payload.Length!=32)
+                req.Payload==null || req.Payload.Length!=33 || !Weapons.IsPrimary(req.Payload[32]))
             {
                 response.Reason="房间暂不可加入";
                 return;
             }
             response.Pending=true;
-            StartCoroutine(VerifyRoomMember(req.ClientNetworkId,Encoding.UTF8.GetString(req.Payload),response));
+            StartCoroutine(VerifyRoomMember(req.ClientNetworkId,Encoding.UTF8.GetString(req.Payload,0,32),
+                req.Payload[32],response));
         }
 
-        IEnumerator VerifyRoomMember(ulong client,string token,NetworkManager.ConnectionApprovalResponse response)
+        IEnumerator VerifyRoomMember(ulong client,string token,byte primary,NetworkManager.ConnectionApprovalResponse response)
         {
             string code=roomCode;
             yield return Post($"/v1/rooms/{code}/approve",new ApproveMemberRequest{token=roomToken,member=token},reply=>
@@ -139,7 +139,7 @@ namespace SaltLine
                     && manager.ConnectedClientsIds.Count<capacity;
                 response.Approved=allowed;
                 response.CreatePlayerObject=allowed;
-                if(allowed)RejoinState.RememberToken(client,token);
+                if(allowed)RejoinState.RememberMember(client,token,primary);
                 else response.Reason="房间验证失败，请重新加入";
                 response.Pending=false;
             });
@@ -161,7 +161,7 @@ namespace SaltLine
                     yield return Post($"/v1/rooms/{roomCode}/resume",new TokenRequest{token=roomToken},reply=>
                     { if(reply!=null && reply.ok){hostAddress=reply.hostIp;roomPort=(ushort)reply.port;} });
                 ConfigureClient(hostAddress,roomPort);
-                manager.NetworkConfig.ConnectionData=Encoding.UTF8.GetBytes(roomToken);
+                manager.NetworkConfig.ConnectionData=ClientPayload();
                 manager.StartClient();
                 float started=Time.realtimeSinceStartup;
                 while(manager.IsListening && !manager.IsConnectedClient && Time.realtimeSinceStartup-started<5f)
@@ -177,8 +177,17 @@ namespace SaltLine
         {
             var transport=manager.GetComponent<UnityTransport>();
             transport.SetConnectionData("127.0.0.1",GamePort,"0.0.0.0");
-            manager.NetworkConfig.ConnectionData=Encoding.UTF8.GetBytes(roomToken);
+            manager.NetworkConfig.ConnectionData=Array.Empty<byte>();
         }
+        byte[] ClientPayload()
+        {
+            var payload=new byte[33];
+            if(roomToken.Length!=32)return Array.Empty<byte>();
+            Encoding.UTF8.GetBytes(roomToken,0,32,payload,0);
+            payload[32]=GameSettings.PrimaryWeapon;
+            return payload;
+        }
+
         void ConfigureClient(string ip,ushort port)
         {
             manager.GetComponent<UnityTransport>().SetConnectionData(ip,port);
@@ -293,7 +302,7 @@ namespace SaltLine
             mapIndex=joinedMap;
             WorldFactory.Instance.Build(mapIndex);
             ConfigureClient(hostAddress,roomPort);
-            manager.NetworkConfig.ConnectionData=Encoding.UTF8.GetBytes(roomToken);
+            manager.NetworkConfig.ConnectionData=ClientPayload();
             shouldReconnect=false;
             if(manager.StartClient())
             {
@@ -342,18 +351,11 @@ namespace SaltLine
         IEnumerator GetRooms()
         {
             if(roomsLoading)yield break;
-            if(!Uri.TryCreate(CoordinatorUrl,UriKind.Absolute,out Uri endpoint) ||
-                (endpoint.Scheme!="http" && endpoint.Scheme!="https"))
-            {
-                roomsError="请在连接设置中填写有效地址";
-                refreshAt=Time.unscaledTime+15f;
-                yield break;
-            }
-            string url=CoordinatorUrl.TrimEnd('/');
             roomsLoading=true;
-            using(var req=UnityWebRequest.Get(url+"/v1/rooms?view=all"))
+            using(var req=UnityWebRequest.Get(CoordinatorUrl+"/v1/rooms?view=all"))
             {
                 req.timeout=5;
+                req.redirectLimit=0;
                 yield return req.SendWebRequest();
                 RoomList result=null;
                 if(req.result==UnityWebRequest.Result.Success)
@@ -361,32 +363,30 @@ namespace SaltLine
                     try {result=JsonUtility.FromJson<RoomList>(req.downloadHandler.text);}
                     catch(ArgumentException) {}
                 }
-                if(url==CoordinatorUrl.TrimEnd('/'))
+                if(result!=null && result.ok)
                 {
-                    if(result!=null && result.ok)
+                    rooms=result.rooms??Array.Empty<RoomRecord>();
+                    roomsError="";
+                    if(selectedRoomCode!="" && Array.Find(rooms,room=>room!=null && room.code==selectedRoomCode)==null)
                     {
-                        rooms=result.rooms??Array.Empty<RoomRecord>();
-                        roomsError="";
-                        if(selectedRoomCode!="" && Array.Find(rooms,room=>room!=null && room.code==selectedRoomCode)==null)
-                        {
-                            selectedRoomCode="";
-                            status="所选房间已关闭";
-                        }
+                        selectedRoomCode="";
+                        status="所选房间已关闭";
                     }
-                    else roomsError="无法刷新房间，请检查连接";
-                    refreshAt=Time.unscaledTime+8f;
                 }
+                else roomsError="无法刷新房间，请检查连接";
+                refreshAt=Time.unscaledTime+8f;
             }
             roomsLoading=false;
         }
         IEnumerator Post(string path,object body,Action<RoomReply> done)
         {
             byte[] bytes=Encoding.UTF8.GetBytes(JsonUtility.ToJson(body));
-            using(var req=new UnityWebRequest(CoordinatorUrl.TrimEnd('/')+path,"POST"))
+            using(var req=new UnityWebRequest(CoordinatorUrl+path,"POST"))
             {
                 req.uploadHandler=new UploadHandlerRaw(bytes);
                 req.downloadHandler=new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type","application/json");
+                req.redirectLimit=0;
                 req.timeout=7;yield return req.SendWebRequest();
                 RoomReply reply=null;
                 try {reply=JsonUtility.FromJson<RoomReply>(req.downloadHandler.text);} catch {}
@@ -455,14 +455,14 @@ namespace SaltLine
             {
                 MobileInput.Deactivate();
                 UpdateMenuCamera();
-                if(showOnline&&!showSettings&&!creatingRoom&&!codeEntry&&!lobbyConnection&&!busy&&!roomsLoading&&Time.unscaledTime>=refreshAt)
+                if(showOnline&&!showSettings&&!creatingRoom&&!codeEntry&&!busy&&!roomsLoading&&Time.unscaledTime>=refreshAt)
                     StartCoroutine(GetRooms());
             }
             if(Input.GetKeyDown(KeyCode.Escape))
             {
                 if(showSettings)CloseSettings();
                 else if(listening&&!busy&&!reconnecting)TogglePause();
-                else if(creatingRoom||codeEntry||lobbyConnection)creatingRoom=codeEntry=lobbyConnection=false;
+                else if(creatingRoom||codeEntry||choosingLoadout)creatingRoom=codeEntry=choosingLoadout=false;
                 else if(showOnline)showOnline=false;
             }
             if(lightingTier!=GameSettings.Quality)SyncLighting();
@@ -629,7 +629,7 @@ namespace SaltLine
             Fill(new Rect(health.x+12,health.y+20,14,4),vital);
             Fill(new Rect(health.x+17,health.y+15,4,14),vital);
             GUI.Label(new Rect(health.x+34,health.y+2,76,37),state.hp.ToString(),combatNumber);
-            GUI.Label(new Rect(health.xMax-45,health.y+11,36,25),"生命",combatSmall);
+            GUI.Label(new Rect(health.xMax-45,health.y+11,36,25),"HP",combatSmall);
             var healthTrack=new Rect(health.x+12,health.yMax-12,health.width-24,4);
             Fill(healthTrack,Card);
             Fill(new Rect(healthTrack.x,healthTrack.y,healthTrack.width*Mathf.Clamp01(state.hp/100f),4),vital);
@@ -677,7 +677,21 @@ namespace SaltLine
                 }
             }
 
-            if(state.hp==0 || local.ScopedView || local.IronSightView)return;
+            if(state.hp==0)return;
+            if(Time.unscaledTime<local.HitMarkerUntil)
+            {
+                float fade=Mathf.Clamp01((local.HitMarkerUntil-Time.unscaledTime)*15f);
+                var hitColor=local.HeadHit?new Color(1f,.56f,.25f,fade):new Color(1f,1f,1f,fade);
+                Matrix4x4 projection=GUI.matrix;
+                GUIUtility.RotateAroundPivot(45f,aimPoint);
+                const float offset=10f, length=6f;
+                Fill(new Rect(aimPoint.x-offset-length,aimPoint.y-1,length,2),hitColor);
+                Fill(new Rect(aimPoint.x+offset,aimPoint.y-1,length,2),hitColor);
+                Fill(new Rect(aimPoint.x-1,aimPoint.y-offset-length,2,length),hitColor);
+                Fill(new Rect(aimPoint.x-1,aimPoint.y+offset,2,length),hitColor);
+                GUI.matrix=projection;
+            }
+            if(local.ScopedView || local.IronSightView)return;
             float cx=aimPoint.x,cy=aimPoint.y;
             float gap=Mathf.Clamp(local.ReticleSpread*h*.5f,4f,45f);
             var color=new Color(.94f,.97f,.95f,.9f);
@@ -918,21 +932,30 @@ namespace SaltLine
     public static class RejoinState
     {
         private struct Cache {public PlayerState state;public float until;}
-        private static readonly Dictionary<ulong,string> identities=new Dictionary<ulong,string>();
+        private static readonly Dictionary<ulong,(string token,byte primary)> identities=new Dictionary<ulong,(string,byte)>();
         private static readonly Dictionary<string,Cache> cache=new Dictionary<string,Cache>();
-        public static bool TryGetToken(ulong clientId,out string token) => identities.TryGetValue(clientId,out token);
-        public static void RememberToken(ulong clientId,string token)
-        {if(!string.IsNullOrEmpty(token))identities[clientId]=token;}
+        public static bool TryGetToken(ulong clientId,out string token)
+        {
+            bool found=identities.TryGetValue(clientId,out var member);
+            token=member.token;
+            return found;
+        }
+        public static byte PrimaryFor(ulong clientId) =>
+            identities.TryGetValue(clientId,out var member)?member.primary:(byte)0;
+        public static void RememberMember(ulong clientId,string token,byte primary)
+        {
+            if(!string.IsNullOrEmpty(token))identities[clientId]=(token,primary);
+        }
         public static void Save(ulong clientId,PlayerState state)
         {
-            if(identities.TryGetValue(clientId,out var token))
+            if(TryGetToken(clientId,out var token))
                 cache[token]=new Cache{state=state,until=Time.realtimeSinceStartup+Rulebook.GraceSeconds};
             identities.Remove(clientId);
         }
         public static bool TryResume(ulong clientId,out PlayerState state)
         {
             state=default;
-            if(!identities.TryGetValue(clientId,out string token)||!cache.TryGetValue(token,out var entry))return false;
+            if(!TryGetToken(clientId,out string token)||!cache.TryGetValue(token,out var entry))return false;
             if(Time.realtimeSinceStartup>entry.until){cache.Remove(token);return false;}
             cache.Remove(token);state=entry.state;return true;
         }
