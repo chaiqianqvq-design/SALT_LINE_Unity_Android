@@ -134,6 +134,13 @@ public static class SaltLineSetup
         list.arraySize=1;
         list.GetArrayElementAtIndex(0).objectReferenceValue=renderer;
         serialized.FindProperty("m_DefaultRendererIndex").intValue=0;
+        if(high)
+        {
+            var localShadows=serialized.FindProperty("m_AdditionalLightShadowsSupported");
+            if(localShadows!=null)localShadows.boolValue=true;
+            var boxReflections=serialized.FindProperty("m_ReflectionProbeBoxProjection");
+            if(boxReflections!=null)boxReflections.boolValue=true;
+        }
         serialized.ApplyModifiedPropertiesWithoutUndo();
         // Preserve v0.2 as Medium and reserve supersampling for High.
         urp.renderScale=1.0f;
@@ -182,14 +189,17 @@ public static class SaltLineSetup
             for(int i=0;i<maps.Length;i++)
             {
                 var texture=AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/Textures/"+style+"-"+maps[i]+".png");
+                // Warning markings are coated paint, even when the substrate is steel.
+                if(style=="hazard" && i==1)texture=null;
                 mat.SetTexture(slots[i],texture);
                 if(texture!=null)mat.EnableKeyword(keys[i]);
             }
             mat.SetFloat("_BumpScale",1.05f);
             mat.SetFloat("_OcclusionStrength",1f);
             mat.SetFloat("_Parallax",style=="brick"?.014f:.009f);
-            mat.SetFloat("_Metallic",style=="steel"?.95f:style=="hazard"?.55f:.06f);
-            mat.SetFloat("_Smoothness",1f);
+            mat.SetFloat("_Metallic",style=="steel"?.95f:0f);
+            float smoothness=style=="hazard"?.48f:style=="concrete"?.67f:style=="brick"?.75f:1f;
+            mat.SetFloat("_Smoothness",smoothness);
             mat.enableInstancing=true;
             EditorUtility.SetDirty(mat);
         }
@@ -205,6 +215,16 @@ public static class SaltLineSetup
             material.shader=shader;
             EditorUtility.SetDirty(material);
         }
+        string lensPath=folder+"/FixtureLens.mat";
+        var lens=AssetDatabase.LoadAssetAtPath<Material>(lensPath);
+        if(lens==null){lens=new Material(lit);AssetDatabase.CreateAsset(lens,lensPath);}
+        lens.shader=lit;
+        lens.SetColor("_BaseColor",new Color(.64f,.38f,.17f));
+        lens.SetColor("_EmissionColor",new Color(2.7f,1.35f,.52f));
+        lens.SetFloat("_Metallic",0f);
+        lens.SetFloat("_Smoothness",.42f);
+        lens.EnableKeyword("_EMISSION");
+        EditorUtility.SetDirty(lens);
         AssetDatabase.SaveAssets();
         Debug.Log("SALT LINE: runtime PBR and particle shader dependencies saved for Android.");
     }
