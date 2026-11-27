@@ -18,24 +18,29 @@ namespace SaltLine
     }
     [Serializable] public class RoomRecord
     {
-        public string code,map,phase;
+        public string code,map,phase,hostName;
         public int players,capacity;
+        public bool full;
+        public RoomPlayer[] roster;
     }
+    [Serializable] public class RoomPlayer { public string name; public bool host; }
     [Serializable] public class RoomList {public bool ok;public RoomRecord[] rooms;}
-    [Serializable] public class RoomRequest { public string name,map;public int capacity,port;public bool listed=true; }
+    [Serializable] public class RoomRequest { public string name,map;public int capacity,port;public bool listed=true,confirmRoster=true; }
     [Serializable] public class TokenRequest {public string name,token;}
+    [Serializable] public class HostHeartbeat {public string token;public string[] connected;}
 
     // Service only manages room discovery/session tokens. Gameplay always runs on the host's Android/PC client.
-    public sealed class GameLauncher : MonoBehaviour
+    public sealed partial class GameLauncher : MonoBehaviour
     {
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
         public string CoordinatorUrl="http://127.0.0.1:3001";
         public ushort GamePort=7777;
         private string nameText="游骑兵",codeText="";
-        private string status="选地图后开始训练，或进入联机大厅。";
+        private string status="";
         private string roomCode="",roomToken="",hostAddress="";
-        private string loadingStage="准备场景";
+        private string loadingStage="正在准备地图";
+        private ushort roomPort;
         private int mapIndex=0,capacity=8,settingsTab;
         private bool listed=true,showSettings=false,showPause=false,busy=false;
         private bool reconnecting=false,shouldReconnect=false;
@@ -51,12 +56,14 @@ namespace SaltLine
         private int frameSampleCount, measuredFps;
         private static readonly int[] FrameRateOptions={30,60,90,120};
         private static readonly string[] SettingsTabs={"画面","操控","声音"};
-        public bool GameplayOverlay => busy || reconnecting || showPause || showSettings;
-        private static readonly Color Panel=new Color(.037f,.064f,.075f,.98f);
-        private static readonly Color Card=new Color(.067f,.111f,.123f,1f);
-        private static readonly Color Accent=new Color(.99f,.68f,.34f,1f);
+        private static readonly string[] QualityPresets={"极低","低","中","高","极高","自定义"};
+        public bool GameplayOverlay => busy || reconnecting || showPause || showSettings || WaitingForMatch;
+        private bool WaitingForMatch => !Practice && NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==0 && roomCode.Length>0;
+        private static readonly Color Panel=new Color(.064f,.079f,.098f,.98f);
+        private static readonly Color Card=new Color(.103f,.126f,.151f,1f);
+        private static readonly Color Accent=new Color(.96f,.739f,.344f,1f);
         private static readonly Color Ink=new Color(.91f,.95f,.95f,1f);
-        private static readonly Color Muted=new Color(.62f,.74f,.76f,1f);
+        private static readonly Color Muted=new Color(.68f,.73f,.78f,1f);
         private NetworkManager manager;
         private Camera menuCamera;
         private Vector3 yardCameraPosition;
@@ -79,15 +86,17 @@ namespace SaltLine
             manager.NetworkConfig.ConnectionApproval=true;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
-            yield return null;
+            nameText=PlayerPrefs.GetString("lobbyPlayerName",nameText);
+            CoordinatorUrl=PlayerPrefs.GetString("lobbyCoordinatorUrl",CoordinatorUrl);
+            yield return CaptureMapPreviews();
             WorldFactory.Instance.Build(mapIndex);
             busy=false;
-            StartCoroutine(GetRooms());
         }
         void OnDestroy()
         {
             if(Instance==this)Instance=null;
             if(manager!=null)manager.OnClientDisconnectCallback-=ClientDisconnected;
+            ReleaseMapPreviews();
             if(menuSkin!=null)Destroy(menuSkin);
             foreach(var texture in uiTextures)Destroy(texture);
         }
@@ -115,8 +124,8 @@ namespace SaltLine
                 {yield return new WaitForSecondsRealtime(1f);continue;}
                 if(roomCode!="" && roomToken!="")
                     yield return Post($"/v1/rooms/{roomCode}/resume",new TokenRequest{token=roomToken},reply=>
-                    { if(reply!=null && reply.ok){hostAddress=reply.hostIp;GamePort=(ushort)reply.port;} });
-                ConfigureClient(hostAddress,GamePort);
+                    { if(reply!=null && reply.ok){hostAddress=reply.hostIp;roomPort=(ushort)reply.port;} });
+                ConfigureClient(hostAddress,roomPort);
                 manager.NetworkConfig.ConnectionData=Encoding.UTF8.GetBytes(roomToken);
                 manager.StartClient();
                 float started=Time.realtimeSinceStartup;
@@ -183,27 +192,56 @@ namespace SaltLine
             {
                 NetworkRound.Instance?.StartMatch();busy=false;status="单人训练";yield break;
             }
+            bool registered=false;
             var req=new RoomRequest{name=nameText,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed};
             yield return Post("/v1/rooms",req,reply=>{
-                if(reply==null||!reply.ok) {status="发布房间失败: "+(reply?.error??"无法连接协调服务");return;}
+                if(reply==null||!reply.ok) return;
+                registered=true;
+                creatingRoom=false;
                 roomCode=reply.code;roomToken=reply.token;
                 status="房间 "+roomCode+" 已创建，等待至少一位玩家加入";
                 heartbeatRoutine=StartCoroutine(HeartbeatLoop());
             });
+            if(!registered)
+            {
+                manager.Shutdown();
+                status="未能发布房间，请检查连接后重试";
+                creatingRoom=false;
+            }
             busy=false;
         }
         void JoinRoom(string code)
         {
             if(busy||manager.IsListening||string.IsNullOrWhiteSpace(code))return;
+            code=code.Trim().ToUpperInvariant();
+            if(code.Length!=5 || Array.Exists(code.ToCharArray(),c=>!(c>='A'&&c<='Z')&&!(c>='2'&&c<='9')))
+            {
+                status="请输入有效的房间码";
+                codeEntry=false;
+                return;
+            }
             busy=true;Practice=false;
             loadingStage="正在连接房间";
-            StartCoroutine(JoinRoutine(code.Trim().ToUpperInvariant()));
+            StartCoroutine(JoinRoutine(code));
         }
         IEnumerator JoinRoutine(string code)
         {
             RoomReply found=null;
             yield return Post($"/v1/rooms/{code}/join",new TokenRequest{name=nameText},reply=>found=reply);
-            if(found==null||!found.ok){busy=false;status="加入失败: "+(found?.error??"无响应");yield break;}
+            if(found==null||!found.ok)
+            {
+                busy=false;
+                codeEntry=false;
+                status=found?.error switch
+                {
+                    "room full"=>"房间已满",
+                    "room missing"=>"房间已关闭",
+                    "round already started; resume only"=>"房间已开局",
+                    _=>"未能加入房间，请重试"
+                };
+                yield break;
+            }
+            codeEntry=false;
             int joinedMap=Arenas.IndexOf(found.map);
             if(joinedMap<0)
             {
@@ -212,15 +250,29 @@ namespace SaltLine
                 yield break;
             }
             roomCode=found.code;roomToken=found.token;hostAddress=found.hostIp;
-            GamePort=(ushort)found.port;
-            shouldReconnect=true;
+            capacity=Mathf.Clamp(found.capacity,2,8);
+            confirmedPlayers=1;
+            roomPort=(ushort)found.port;
             mapIndex=joinedMap;
             WorldFactory.Instance.Build(mapIndex);
-            ConfigureClient(hostAddress,GamePort);
+            ConfigureClient(hostAddress,roomPort);
             manager.NetworkConfig.ConnectionData=Encoding.UTF8.GetBytes(roomToken);
-            if(!manager.StartClient()){busy=false;shouldReconnect=false;status="网络连接启动失败";yield break;}
+            shouldReconnect=false;
+            if(manager.StartClient())
+            {
+                float deadline=Time.realtimeSinceStartup+8f;
+                while(manager.IsListening && !manager.IsConnectedClient && Time.realtimeSinceStartup<deadline)
+                    yield return null;
+            }
+            if(!manager.IsConnectedClient)
+            {
+                LeaveGame();
+                status="无法连接房主，请重试";
+                yield break;
+            }
+            shouldReconnect=true;
             busy=false;
-            status="正在等待房主响应";
+            status="";
             heartbeatRoutine=StartCoroutine(HeartbeatLoop());
         }
         void StartOnlineMatch()
@@ -235,21 +287,60 @@ namespace SaltLine
         {
             while(manager.IsListening && roomCode!="" && roomToken!="")
             {
-                yield return Post($"/v1/rooms/{roomCode}/heartbeat",new TokenRequest{token=roomToken},_=>{});
-                yield return new WaitForSecondsRealtime(8f);
+                object request=new TokenRequest{token=roomToken};
+                if(manager.IsHost)
+                {
+                    var connected=new List<string>(capacity);
+                    foreach(ulong client in manager.ConnectedClientsIds)
+                        if(RejoinState.TryGetToken(client,out string token))connected.Add(token);
+                    request=new HostHeartbeat{token=roomToken,connected=connected.ToArray()};
+                }
+                yield return Post($"/v1/rooms/{roomCode}/heartbeat",request,reply=>
+                {
+                    if(reply!=null&&reply.ok)confirmedPlayers=reply.players;
+                });
+                yield return new WaitForSecondsRealtime(5f);
             }
         }
         IEnumerator GetRooms()
         {
-            using(var req=UnityWebRequest.Get(CoordinatorUrl.TrimEnd('/')+"/v1/rooms"))
+            if(roomsLoading)yield break;
+            if(!Uri.TryCreate(CoordinatorUrl,UriKind.Absolute,out Uri endpoint) ||
+                (endpoint.Scheme!="http" && endpoint.Scheme!="https"))
             {
-                req.timeout=5;yield return req.SendWebRequest();
+                roomsError="请在连接设置中填写有效地址";
+                refreshAt=Time.unscaledTime+15f;
+                yield break;
+            }
+            string url=CoordinatorUrl.TrimEnd('/');
+            roomsLoading=true;
+            using(var req=UnityWebRequest.Get(url+"/v1/rooms?view=all"))
+            {
+                req.timeout=5;
+                yield return req.SendWebRequest();
+                RoomList result=null;
                 if(req.result==UnityWebRequest.Result.Success)
                 {
-                    try {rooms=JsonUtility.FromJson<RoomList>(req.downloadHandler.text).rooms??Array.Empty<RoomRecord>();}
-                    catch {rooms=Array.Empty<RoomRecord>();}
+                    try {result=JsonUtility.FromJson<RoomList>(req.downloadHandler.text);}
+                    catch(ArgumentException) {}
+                }
+                if(url==CoordinatorUrl.TrimEnd('/'))
+                {
+                    if(result!=null && result.ok)
+                    {
+                        rooms=result.rooms??Array.Empty<RoomRecord>();
+                        roomsError="";
+                        if(selectedRoomCode!="" && Array.Find(rooms,room=>room!=null && room.code==selectedRoomCode)==null)
+                        {
+                            selectedRoomCode="";
+                            status="所选房间已关闭";
+                        }
+                    }
+                    else roomsError="无法刷新房间，请检查连接";
+                    refreshAt=Time.unscaledTime+8f;
                 }
             }
+            roomsLoading=false;
         }
         IEnumerator Post(string path,object body,Action<RoomReply> done)
         {
@@ -268,6 +359,11 @@ namespace SaltLine
         void LeaveGame()
         {
             shouldReconnect=false;reconnecting=false;
+            if(heartbeatRoutine!=null)
+            {
+                StopCoroutine(heartbeatRoutine);
+                heartbeatRoutine=null;
+            }
             if(!string.IsNullOrEmpty(roomCode)&&!string.IsNullOrEmpty(roomToken))
                 StartCoroutine(Post($"/v1/rooms/{roomCode}/leave",new TokenRequest{token=roomToken},_=>{}));
             MobileInput.Deactivate();
@@ -309,11 +405,15 @@ namespace SaltLine
             {
                 MobileInput.Deactivate();
                 UpdateMenuCamera();
+                if(showOnline&&!showSettings&&!creatingRoom&&!codeEntry&&!lobbyConnection&&!busy&&!roomsLoading&&Time.unscaledTime>=refreshAt)
+                    StartCoroutine(GetRooms());
             }
             if(Input.GetKeyDown(KeyCode.Escape))
             {
                 if(showSettings)CloseSettings();
                 else if(listening&&!busy&&!reconnecting)TogglePause();
+                else if(creatingRoom||codeEntry||lobbyConnection)creatingRoom=codeEntry=lobbyConnection=false;
+                else if(showOnline)showOnline=false;
             }
             if(lightingHigh!=GameSettings.HighQuality)SyncLighting();
             frameSampleSeconds+=Time.unscaledDeltaTime;
@@ -381,7 +481,7 @@ namespace SaltLine
             menuSkin.button.fontStyle=FontStyle.Bold;
             menuSkin.button.fixedHeight=48;
             menuSkin.button.padding=new RectOffset(12,12,6,6);
-            Paint(menuSkin.button,Card,new Color(.12f,.21f,.23f),Ink);
+            Paint(menuSkin.button,Card,new Color(.18f,.22f,.27f),Ink);
             menuSkin.textField.fontSize=19;
             menuSkin.textField.fixedHeight=42;
             menuSkin.textField.padding=new RectOffset(12,12,9,9);
@@ -394,11 +494,12 @@ namespace SaltLine
             primaryStyle=new GUIStyle(menuSkin.button);
             Paint(primaryStyle,Accent,new Color(1f,.77f,.48f),Panel);
             selectedStyle=new GUIStyle(menuSkin.button);
-            Paint(selectedStyle,new Color(.15f,.31f,.32f),new Color(.20f,.38f,.38f),Ink);
+            Paint(selectedStyle,GoldDark,new Color(.34f,.26f,.15f),Accent);
             titleStyle=new GUIStyle(menuSkin.label){fontSize=46,fontStyle=FontStyle.Bold};
             sectionStyle=new GUIStyle(menuSkin.label){fontSize=25,fontStyle=FontStyle.Bold};
             captionStyle=new GUIStyle(menuSkin.label){fontSize=16};
             captionStyle.normal.textColor=Muted;
+            CreateFrontendStyles();
         }
 
         void OnGUI()
@@ -452,29 +553,13 @@ namespace SaltLine
                 GUILayout.EndArea();
                 return;
             }
+            if(WaitingForMatch)
+            {
+                DrawReadyRoom(w,h);
+                return;
+            }
             DrawCombatHud(w,h,local,aimPoint);
-            if(manager.IsHost && !Practice && NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==0)
-                if(GUI.Button(new Rect(w-319,17,192,46),"开始对局",primaryStyle))StartOnlineMatch();
             if(GUI.Button(new Rect(w-109,17,91,46),"菜单"))TogglePause();
-        }
-
-        void DrawLoading(float w,float h)
-        {
-            float width=Mathf.Min(600,w-88);
-            var area=new Rect((w-width)*.5f,(h-257)*.5f,width,257);
-            Fill(new Rect(0,0,w,h),new Color(.018f,.032f,.039f,.97f));
-            GUI.Box(area,"");
-            Fill(new Rect(area.x,area.y,3,area.height),Accent);
-            GUI.Label(new Rect(area.x+33,area.y+22,width-66,59),"SALT LINE",titleStyle);
-            GUI.Label(new Rect(area.x+35,area.y+94,width-70,37),Arenas.Name(mapIndex),sectionStyle);
-            string stage=reconnecting?"正在恢复联机":busy?loadingStage:"等待房主响应";
-            GUI.Label(new Rect(area.x+35,area.y+146,width-70,28),stage,captionStyle);
-            Rect track=new Rect(area.x+36,area.y+193,width-72,4);
-            Fill(track,Card);
-            float travel=Mathf.PingPong(Time.unscaledTime*1.25f,1f);
-            Fill(new Rect(track.x+travel*track.width*.76f,track.y,track.width*.24f,track.height),Accent);
-            if(reconnecting && GUI.Button(new Rect(area.xMax-118,area.y+205,86,42),"返回"))
-                LeaveGame();
         }
 
         void DrawCombatHud(float w,float h,NetworkFpsActor local,Vector2 aimPoint)
@@ -528,69 +613,12 @@ namespace SaltLine
             GUI.color=previous;
         }
 
-        void DrawLobby(float w,float h)
+        void SelectTrainingMap(int index)
         {
-            float width=Mathf.Min(620f,w-48f);
-            var area=new Rect(24,24,width,h-48);
-            GUI.Box(area,"");
-            GUILayout.BeginArea(new Rect(area.x+24,area.y+20,width-48,area.height-40));
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("SALT LINE",titleStyle);
-            if(GUILayout.Button("设置",GUILayout.Width(88)))OpenSettings();
-            GUILayout.EndHorizontal();
-            GUILayout.Label("盐线  /  选择作战区域",captionStyle);
-            GUILayout.Space(18);
-            lobbyScroll=GUILayout.BeginScrollView(lobbyScroll);
-            GUILayout.BeginHorizontal();
-            for(int i=0;i<Arenas.Count;i++)MapButton(Arenas.Name(i),i);
-            GUILayout.EndHorizontal();
-            GUILayout.Space(8);
-            GUILayout.BeginHorizontal();
-            if(GUILayout.Button("开始单人训练",primaryStyle))StartTraining();
-            if(GUILayout.Button(showOnline?"收起联机":"联机大厅"))showOnline=!showOnline;
-            GUILayout.EndHorizontal();
-            if(showOnline)
-            {
-                GUILayout.Space(16);
-                GUILayout.Label("联机大厅",sectionStyle);
-                GUILayout.Label("玩家代号",captionStyle);
-                nameText=GUILayout.TextField(nameText,18);
-                GUILayout.Label("大厅协调服务地址",captionStyle);
-                CoordinatorUrl=GUILayout.TextField(CoordinatorUrl);
-                GUILayout.BeginHorizontal();
-                GUILayout.Label($"容量 {capacity}",GUILayout.Width(70));
-                capacity=Mathf.RoundToInt(GUILayout.HorizontalSlider(capacity,2,8));
-                listed=GUILayout.Toggle(listed,"公开房间",GUILayout.Width(120));
-                GUILayout.EndHorizontal();
-                if(GUILayout.Button("创建联机房间"))CreateRoom();
-                GUILayout.BeginHorizontal();
-                codeText=GUILayout.TextField(codeText,5,GUILayout.MinWidth(85));
-                if(GUILayout.Button("加入房间",GUILayout.Width(132)))JoinRoom(codeText);
-                if(GUILayout.Button("刷新房间",GUILayout.Width(132)))StartCoroutine(GetRooms());
-                GUILayout.EndHorizontal();
-                foreach(var room in rooms)
-                {
-                    GUILayout.BeginHorizontal();
-                    GUILayout.Label($"{room.code}  ·  {(Arenas.IndexOf(room.map)>=0?Arenas.Name(Arenas.IndexOf(room.map)):room.map)}  ·  {room.players}/{room.capacity}");
-                    if(GUILayout.Button("加入",GUILayout.Width(82)))JoinRoom(room.code);
-                    GUILayout.EndHorizontal();
-                }
-            }
-            GUILayout.Space(12);
-            GUILayout.Label(status,captionStyle);
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
-        }
-
-        void MapButton(string title,int index)
-        {
-            if(GUILayout.Button(title,mapIndex==index?selectedStyle:GUI.skin.button)&&mapIndex!=index)
-            {
-                mapIndex=index;
-                busy=true;
-                loadingStage="正在准备地图";
-                StartCoroutine(ChangeMap());
-            }
+            mapIndex=index;
+            busy=true;
+            loadingStage="正在准备地图";
+            StartCoroutine(ChangeMap());
         }
 
         IEnumerator ChangeMap()
@@ -613,44 +641,22 @@ namespace SaltLine
             PlayerPrefs.Save();
         }
 
-        void DrawSettingsPanel(float w,float h)
-        {
-            var area=new Rect((w-Mathf.Min(720,w-48))*.5f,24,Mathf.Min(720,w-48),h-48);
-            GUI.Box(area,"");
-            GUILayout.BeginArea(new Rect(area.x+24,area.y+20,area.width-48,area.height-40));
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("设置",titleStyle);
-            if(GUILayout.Button("返回",GUILayout.Width(96)))CloseSettings();
-            GUILayout.EndHorizontal();
-            GUILayout.Space(8);
-            GUILayout.BeginHorizontal();
-            for(int i=0;i<SettingsTabs.Length;i++)
-                if(GUILayout.Button(SettingsTabs[i],settingsTab==i?selectedStyle:GUI.skin.button))
-                {
-                    settingsTab=i;
-                    settingsScroll=Vector2.zero;
-                }
-            GUILayout.EndHorizontal();
-            GUILayout.Space(12);
-            settingsScroll=GUILayout.BeginScrollView(settingsScroll);
-            switch(settingsTab)
-            {
-                case 1: DrawControlSettings();break;
-                case 2: DrawAudioSettings();break;
-                default: DrawGraphicsSettings();break;
-            }
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
-        }
-
         void DrawGraphicsSettings()
         {
             GUILayout.Label("画质",sectionStyle);
             GUILayout.BeginHorizontal();
-            QualityButton("中等",false);
-            QualityButton("高",true);
+            for(int i=0;i<QualityPresets.Length;i++)
+                if(GUILayout.Button(QualityPresets[i],i==GameSettings.Quality?selectedStyle:GUI.skin.button) && i!=GameSettings.Quality)
+                {
+                    GameSettings.Quality=i;
+                    SyncLighting();
+                }
             GUILayout.EndHorizontal();
-            GUILayout.Label(GameSettings.HighQuality?"超采样 · 高精度阴影":"原生分辨率 · 高保真材质",captionStyle);
+            if(GameSettings.Quality==GameSettings.CustomQuality)
+            {
+                float scale=Slider("渲染比例",GameSettings.RenderScale,.64f,1.35f);
+                if(!Mathf.Approximately(scale,GameSettings.RenderScale))GameSettings.RenderScale=scale;
+            }
             GUILayout.Space(15);
             GUILayout.Label("目标帧率",sectionStyle);
             GUILayout.Label($"实测 {measuredFps} FPS    屏幕 {Screen.currentResolution.refreshRateRatio.value:F0} Hz",captionStyle);
@@ -663,7 +669,11 @@ namespace SaltLine
 
         void DrawControlSettings()
         {
-            float touch=Slider("触控灵敏度",GameSettings.Touch,.25f,3f);
+            float fov=Slider("垂直视野",GameSettings.FieldOfView,60f,90f);
+            if(!Mathf.Approximately(fov,GameSettings.FieldOfView))GameSettings.FieldOfView=fov;
+            float vertical=Slider("垂直视角灵敏度",GameSettings.VerticalTouch,.25f,3f);
+            if(!Mathf.Approximately(vertical,GameSettings.VerticalTouch))GameSettings.VerticalTouch=vertical;
+            float touch=Slider("水平视角灵敏度",GameSettings.Touch,.25f,3f);
             if(!Mathf.Approximately(touch,GameSettings.Touch))GameSettings.Touch=touch;
             float scope=Slider("开镜灵敏度",GameSettings.Scope,.2f,1.6f);
             if(!Mathf.Approximately(scope,GameSettings.Scope))GameSettings.Scope=scope;
@@ -676,6 +686,14 @@ namespace SaltLine
                 float gyro=Slider("陀螺仪灵敏度",GameSettings.GyroGain,.25f,3f);
                 if(!Mathf.Approximately(gyro,GameSettings.GyroGain))GameSettings.GyroGain=gyro;
             }
+            bool aimDrag=GUILayout.Toggle(GameSettings.AimDrag,"按住开镜键时滑动视角");
+            if(aimDrag!=GameSettings.AimDrag)GameSettings.AimDrag=aimDrag;
+            bool fireDrag=GUILayout.Toggle(GameSettings.FireDrag,"按住开火键时滑动视角");
+            if(fireDrag!=GameSettings.FireDrag)GameSettings.FireDrag=fireDrag;
+            bool stick=GUILayout.Toggle(GameSettings.FloatingStick,"浮动摇杆");
+            if(stick!=GameSettings.FloatingStick)GameSettings.FloatingStick=stick;
+            float deadZone=Slider("摇杆死区",GameSettings.StickDeadZone,0f,.4f);
+            if(!Mathf.Approximately(deadZone,GameSettings.StickDeadZone))GameSettings.StickDeadZone=deadZone;
             bool autoSprint=GUILayout.Toggle(GameSettings.AutoSprint,"摇杆自动疾跑");
             if(autoSprint!=GameSettings.AutoSprint)GameSettings.AutoSprint=autoSprint;
             bool invert=GUILayout.Toggle(GameSettings.InvertTouch,"反转触控视角");
@@ -690,16 +708,6 @@ namespace SaltLine
             GUILayout.Label("总音量",sectionStyle);
             float volume=Slider("音量",GameSettings.Volume,0f,1f);
             if(!Mathf.Approximately(volume,GameSettings.Volume))GameSettings.Volume=volume;
-        }
-
-        void QualityButton(string title,bool high)
-        {
-            if(GUILayout.Button(title,GameSettings.HighQuality==high?selectedStyle:GUI.skin.button)
-                && GameSettings.HighQuality!=high)
-            {
-                GameSettings.HighQuality=high;
-                SyncLighting();
-            }
         }
 
         float Slider(string label,float value,float min,float max)
@@ -723,6 +731,7 @@ namespace SaltLine
         private struct Cache {public PlayerState state;public float until;}
         private static readonly Dictionary<ulong,string> identities=new Dictionary<ulong,string>();
         private static readonly Dictionary<string,Cache> cache=new Dictionary<string,Cache>();
+        public static bool TryGetToken(ulong clientId,out string token) => identities.TryGetValue(clientId,out token);
         public static void RememberToken(ulong clientId,string token)
         {if(!string.IsNullOrEmpty(token))identities[clientId]=token;}
         public static void Save(ulong clientId,PlayerState state)

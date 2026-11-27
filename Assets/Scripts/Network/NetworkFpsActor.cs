@@ -159,7 +159,7 @@ namespace SaltLine
             MobileInput.ShowWeapon(current.weapon);
             viewLift=Mathf.MoveTowards(viewLift,0f,dt*14f);
             viewCam.transform.localRotation=Quaternion.Euler(localPitch*Mathf.Rad2Deg-viewLift,0,0);
-            viewCam.fieldOfView=Mathf.Lerp(viewCam.fieldOfView,aim?spec.AimFov:76f,1f-Mathf.Exp(-12f*dt));
+            viewCam.fieldOfView=Mathf.Lerp(viewCam.fieldOfView,aim&&!spec.Melee?Mathf.Min(spec.AimFov,GameSettings.FieldOfView-5f):GameSettings.FieldOfView,1f-Mathf.Exp(-12f*dt));
 
             Vector3 movement=snap?Vector3.zero:transform.position-previous;
             float speed=new Vector2(movement.x,movement.z).magnitude/Mathf.Max(.001f,dt);
@@ -175,7 +175,7 @@ namespace SaltLine
             }
             var active=viewWeapons[shownWeapon];
             if(active==null)return;
-            float aimWeight=spec.Melee?0f:Mathf.InverseLerp(76f,spec.AimFov,viewCam.fieldOfView);
+            float aimWeight=spec.Melee?0f:Mathf.InverseLerp(GameSettings.FieldOfView,Mathf.Min(spec.AimFov,GameSettings.FieldOfView-5f),viewCam.fieldOfView);
             Vector3 bob=new Vector3(Mathf.Sin(stridePhase),Mathf.Cos(2f*stridePhase),0)*
                 (.016f*weaponMotion*(1f-.83f*aimWeight));
             float reloadMotion=0f;
