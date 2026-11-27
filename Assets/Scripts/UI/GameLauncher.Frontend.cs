@@ -1,0 +1,495 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SaltLine
+{
+    public sealed partial class GameLauncher
+    {
+        private static readonly Color Edge = new Color(.25f, .29f, .34f);
+        private static readonly Color GoldDark = new Color(.24f, .19f, .12f);
+        private Texture2D[] mapPreviews;
+        private Texture2D backdrop, imageShade;
+        private GUIStyle mapNameStyle, rightValueStyle, navStyle, quietStyle, imageNameStyle;
+        private string search = "", selectedRoomCode = "", roomsError = "";
+        private int mapFilter = -1;
+        private int confirmedPlayers;
+        private bool creatingRoom, codeEntry, lobbyConnection, roomsLoading, hideFull, showHudEditor;
+        private float refreshAt;
+        private readonly List<RoomRecord> visibleRooms = new List<RoomRecord>();
+
+        IEnumerator CaptureMapPreviews()
+        {
+            if (menuCamera == null) yield break;
+            mapPreviews = new Texture2D[Arenas.Count];
+            RenderTexture originalTarget = menuCamera.targetTexture;
+            var target = new RenderTexture(640, 360, 24) { name = "Lobby Map Capture" };
+            try
+            {
+                for (int i = 0; i < Arenas.Count; i++)
+                {
+                    WorldFactory.Instance.Build(i);
+                    UpdateMenuCamera();
+                    menuCamera.targetTexture = target;
+                    yield return new WaitForEndOfFrame();
+                    if (!target.IsCreated()) continue;
+                    RenderTexture previous = RenderTexture.active;
+                    try
+                    {
+                        RenderTexture.active = target;
+                        var preview = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+                        mapPreviews[i] = preview;
+                        preview.name = Arenas.Id(i) + " Lobby Preview";
+                        preview.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0, false);
+                        preview.Apply(false, true);
+                    }
+                    finally { RenderTexture.active = previous; }
+                }
+            }
+            finally
+            {
+                if (menuCamera != null) menuCamera.targetTexture = originalTarget;
+                Destroy(target);
+            }
+            WorldFactory.Instance.Build(mapIndex);
+            UpdateMenuCamera();
+        }
+
+        void ReleaseMapPreviews()
+        {
+            if (mapPreviews == null) return;
+            foreach (var preview in mapPreviews)
+                if (preview != null) Destroy(preview);
+        }
+
+        Texture2D Gradient(Color bottom, Color top)
+        {
+            var texture = new Texture2D(1, 64, TextureFormat.RGBA32, false)
+            { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            for (int y = 0; y < texture.height; y++)
+                texture.SetPixel(0, y, Color.Lerp(bottom, top, y / 63f));
+            texture.Apply(false, true);
+            uiTextures.Add(texture);
+            return texture;
+        }
+
+        void CreateFrontendStyles()
+        {
+            backdrop = Gradient(new Color(.034f, .044f, .055f), new Color(.085f, .108f, .13f));
+            imageShade = Gradient(new Color(.028f, .034f, .044f, .98f), new Color(.028f, .034f, .044f, 0f));
+            mapNameStyle = new GUIStyle(sectionStyle) { fontSize = 23, clipping = TextClipping.Clip, wordWrap = false };
+            imageNameStyle = new GUIStyle(titleStyle) { fontSize = 36 };
+            rightValueStyle = new GUIStyle(captionStyle) { alignment = TextAnchor.MiddleRight, wordWrap = false };
+            navStyle = new GUIStyle(menuSkin.button);
+            quietStyle = new GUIStyle(menuSkin.button) { fontSize = 16, fontStyle = FontStyle.Normal };
+            Paint(navStyle, new Color(.08f, .10f, .12f), Card, Muted);
+            Paint(quietStyle, Card, Edge, Ink);
+        }
+
+        void Preview(Rect rect, int index)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            Texture2D preview = index >= 0 && mapPreviews != null ? mapPreviews[index] : null;
+            if (preview != null) GUI.DrawTexture(rect, preview, ScaleMode.ScaleAndCrop);
+            else Fill(rect, Panel);
+        }
+
+        void FrontendBackdrop(float width, float height)
+        {
+            if (Event.current.type == EventType.Repaint) GUI.DrawTexture(new Rect(0, 0, width, height), backdrop);
+        }
+
+        void PanelFrame(Rect rect, Color fill, Color border)
+        {
+            Fill(rect, border);
+            Fill(new Rect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2), fill);
+        }
+
+        void DrawHeader(float width, bool settings = false)
+        {
+            Fill(new Rect(0, 0, width, 78), Panel);
+            Fill(new Rect(0, 77, width, 1), Edge);
+            Fill(new Rect(25, 26, 3, 26), Accent);
+            GUI.Label(new Rect(38, 20, 152, 44), "盐线", sectionStyle);
+            if (manager.IsListening)
+            {
+                GUI.Label(new Rect(164, 22, 260, 40), "设置", sectionStyle);
+                if (GUI.Button(new Rect(width - 126, 17, 102, 46), "返回", quietStyle)) CloseSettings();
+                return;
+            }
+
+            DrawNav(new Rect(164, 12, 104, 56), "开始", !settings && !showOnline, () =>
+            {
+                if (settings) CloseSettings();
+                showOnline = creatingRoom = codeEntry = lobbyConnection = false;
+            });
+            DrawNav(new Rect(276, 12, 128, 56), "联机大厅", !settings && showOnline, () =>
+            {
+                if (settings) CloseSettings();
+                showOnline = true;
+                creatingRoom = codeEntry = lobbyConnection = false;
+                StartCoroutine(GetRooms());
+            });
+            DrawNav(new Rect(412, 12, 104, 56), "设置", settings, () =>
+            {
+                if (!settings) OpenSettings();
+            });
+            if (width > 800)
+                GUI.Label(new Rect(width - 250, 25, 224, 30), nameText, rightValueStyle);
+        }
+
+        void DrawNav(Rect rect, string title, bool selected, Action pressed)
+        {
+            if (GUI.Button(rect, title, selected ? selectedStyle : navStyle)) pressed();
+            if (selected) Fill(new Rect(rect.x + 10, rect.yMax - 1, rect.width - 20, 2), Accent);
+        }
+
+        void DrawLobby(float w, float h)
+        {
+            if (showOnline)
+            {
+                FrontendBackdrop(w, h);
+                DrawHeader(w);
+                if (creatingRoom || codeEntry || lobbyConnection) DrawRoomDialog(w, h);
+                else DrawRoomBrowser(w, h);
+                return;
+            }
+
+            var scrim = new Rect(0, 0, w, h);
+            if (Event.current.type == EventType.Repaint) GUI.DrawTexture(scrim, imageShade);
+            DrawHeader(w);
+            float panelW = Mathf.Min(w - 48, 484);
+            var panel = new Rect(24, h - 276, panelW, 250);
+            PanelFrame(panel, Panel, Edge);
+            Fill(new Rect(panel.x, panel.y, 3, panel.height), Accent);
+            GUI.Label(new Rect(47, panel.y + 18, panelW - 46, 44), "单人训练", sectionStyle);
+            GUI.Label(new Rect(47, panel.y + 60, panelW - 46, 25), "作战区域", captionStyle);
+            float buttonWidth = (panelW - 54 - (Arenas.Count - 1) * 6) / Arenas.Count;
+            for (int i = 0; i < Arenas.Count; i++)
+                if (GUI.Button(new Rect(47 + i * (buttonWidth + 6), panel.y + 90, buttonWidth, 48),
+                    Arenas.Name(i), i == mapIndex ? selectedStyle : quietStyle) && i != mapIndex)
+                    SelectTrainingMap(i);
+            if (GUI.Button(new Rect(47, panel.y + 160, panelW - 46, 56), "开始训练", primaryStyle)) StartTraining();
+        }
+
+        void DrawRoomBrowser(float w, float h)
+        {
+            const float inset = 24f, gap = 16f, top = 93f;
+            float leftWidth = (w - inset * 2 - gap) * .59f;
+            var left = new Rect(inset, top, leftWidth, h - top - 24);
+            var right = new Rect(left.xMax + gap, top, w - left.xMax - gap - inset, left.height);
+            var filter = new Rect(left.x, left.y, Mathf.Min(141, left.width * .26f), 42);
+            if (GUI.Button(filter, mapFilter < 0 ? "全部地图" : Arenas.Name(mapFilter), quietStyle))
+            {
+                mapFilter = mapFilter + 1 >= Arenas.Count ? -1 : mapFilter + 1;
+                lobbyScroll = Vector2.zero;
+            }
+            var searchBox = new Rect(filter.xMax + 8, left.y, left.width - filter.width - 166, 42);
+            GUI.SetNextControlName("RoomSearch");
+            string query = GUI.TextField(searchBox, search, 24);
+            if (query != search) { search = query; lobbyScroll = Vector2.zero; }
+            if (search.Length == 0 && GUI.GetNameOfFocusedControl() != "RoomSearch")
+                GUI.Label(new Rect(searchBox.x + 11, searchBox.y + 8, searchBox.width - 18, 30), "搜索房主 / 房间码", captionStyle);
+            if (GUI.Button(new Rect(left.xMax - 149, left.y, 85, 42), hideFull ? "隐藏满员" : "全部人数", hideFull ? selectedStyle : quietStyle))
+                hideFull = !hideFull;
+            if (GUI.Button(new Rect(left.xMax - 57, left.y, 57, 42), "刷新", quietStyle)) StartCoroutine(GetRooms());
+
+            visibleRooms.Clear();
+            foreach (var room in rooms)
+            {
+                if (room == null || (mapFilter >= 0 && room.map != Arenas.Id(mapFilter))) continue;
+                if (hideFull && (room.full || room.players >= room.capacity)) continue;
+                if (search.Length != 0 && !Contains(room.hostName, search) && !Contains(room.code, search)) continue;
+                visibleRooms.Add(room);
+            }
+            RoomRecord selected = null;
+            foreach (RoomRecord room in visibleRooms)
+                if (room.code == selectedRoomCode) { selected = room; break; }
+            var listArea = new Rect(left.x, top + 53, left.width, left.height - 102);
+            if (selected == null && visibleRooms.Count > 0)
+            {
+                selected = visibleRooms[0];
+                if (selectedRoomCode.Length == 0) selectedRoomCode = selected.code;
+            }
+            if (visibleRooms.Count == 0)
+            {
+                PanelFrame(listArea, Panel, Edge);
+                string message = roomsLoading ? "正在查找房间" : roomsError.Length > 0 ? roomsError :
+                    rooms.Length == 0 ? "暂无公开房间" : "没有符合条件的房间";
+                GUI.Label(new Rect(listArea.x + 18, listArea.y + 22, listArea.width - 36, 42), message, sectionStyle);
+            }
+            else
+            {
+                const float stride = 91;
+                Rect content = new Rect(0, 0, listArea.width - 16, visibleRooms.Count * stride - 7);
+                lobbyScroll = GUI.BeginScrollView(listArea, lobbyScroll, content, false, content.height > listArea.height);
+                for (int i = 0; i < visibleRooms.Count; i++)
+                {
+                    RoomRecord room = visibleRooms[i];
+                    if (DrawRoomRow(new Rect(0, i * stride, content.width, 84), room, room == selected))
+                    {
+                        selected = room;
+                        selectedRoomCode = room.code;
+                    }
+                }
+                GUI.EndScrollView();
+            }
+
+            string notice = status.Length > 0 ? status : roomsError;
+            GUI.Label(new Rect(left.x, left.yMax - 34, left.width - 174, 33), notice, captionStyle);
+            if (GUI.Button(new Rect(left.xMax - 168, left.yMax - 39, 81, 39), "连接设置", quietStyle)) lobbyConnection = true;
+            if (GUI.Button(new Rect(left.xMax - 81, left.yMax - 39, 81, 39), "房间码", quietStyle)) codeEntry = true;
+            DrawRoomDetail(right, selected);
+        }
+
+        static bool Contains(string value, string query) =>
+            value != null && value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        static string MapTitle(int index) => index < 0 ? "未知地图" : Arenas.Name(index);
+        static string RoomState(RoomRecord room) =>
+            Arenas.IndexOf(room.map) < 0 || room.protocol != NetworkProtocol ? "版本不兼容" :
+            room.players >= room.capacity || room.full ? "已满" :
+            room.phase != "lobby" ? "对局中" : "等待加入";
+
+        bool DrawRoomRow(Rect rect, RoomRecord room, bool selected)
+        {
+            int index = Arenas.IndexOf(room.map);
+            PanelFrame(rect, selected ? GoldDark : Card, selected ? Accent : Edge);
+            float picture = rect.width * .32f;
+            Preview(new Rect(rect.x + 2, rect.y + 2, picture - 2, rect.height - 4), index);
+            float titleX = rect.x + picture + 10;
+            GUI.Label(new Rect(titleX, rect.y + 11, rect.width - picture - 112, 32), MapTitle(index), mapNameStyle);
+            string host = string.IsNullOrEmpty(room.hostName) ? "房主未知" : room.hostName;
+            GUI.Label(new Rect(titleX, rect.y + 45, rect.width - picture - 104, 33), host, captionStyle);
+            Fill(new Rect(rect.xMax - 95, rect.y + 15, 1, 53), Edge);
+            GUI.Label(new Rect(rect.xMax - 89, rect.y + 11, 76, 28), $"{room.players}/{room.capacity}", rightValueStyle);
+            GUI.Label(new Rect(rect.xMax - 89, rect.y + 43, 76, 28), "延迟 --", rightValueStyle);
+            return GUI.Button(rect, GUIContent.none, GUIStyle.none);
+        }
+
+        void DrawRoomDetail(Rect rect, RoomRecord room)
+        {
+            PanelFrame(rect, Panel, Edge);
+            float inner = rect.width - 26, x = rect.x + 13;
+            float heroHeight = Mathf.Clamp(rect.height * .37f, 140, 220);
+            var hero = new Rect(x, rect.y + 13, inner, heroHeight);
+            if (room == null)
+            {
+                Fill(hero, Card);
+                GUI.Label(new Rect(x + 12, hero.y + 12, inner - 24, 40), "房间详情", sectionStyle);
+                GUI.Label(new Rect(x + 12, hero.y + 54, inner - 24, 68), "选择房间查看详情，或创建新房间。", captionStyle);
+            }
+            else
+            {
+                int index = Arenas.IndexOf(room.map);
+                Preview(hero, index);
+                if (Event.current.type == EventType.Repaint) GUI.DrawTexture(hero, imageShade);
+                GUI.Label(new Rect(x + 11, hero.yMax - 58, inner - 22, 51), MapTitle(index), imageNameStyle);
+                float y = hero.yMax + 12;
+                DetailLine(x, y, inner, "房主", string.IsNullOrEmpty(room.hostName) ? "未知" : room.hostName);
+                DetailLine(x, y + 27, inner, "人数", $"{room.players}/{room.capacity}");
+                DetailLine(x, y + 54, inner, "到房主的延迟", "--");
+                DetailLine(x, y + 81, inner, "状态", RoomState(room));
+                Fill(new Rect(x, y + 115, inner, 1), Edge);
+                if (room.roster != null)
+                {
+                    float seatsY = y + 145;
+                    float row = Mathf.Min(33f, (rect.yMax - 81 - seatsY) / 4f);
+                    if (row >= 24f)
+                    {
+                        GUI.Label(new Rect(x + 1, y + 117, inner, 26), "房间玩家", captionStyle);
+                        float seatWidth = (inner - 8) / 2;
+                        for (int i = 0; i < room.capacity && i < 8; i++)
+                        {
+                            var seat = new Rect(x + i % 2 * (seatWidth + 8), seatsY + i / 2 * row, seatWidth, row - 3);
+                            Fill(seat, Card);
+                            RoomPlayer player = i < room.roster.Length ? room.roster[i] : null;
+                            string name = player == null ? "空位" : player.host ? player.name + "  ·  房主" : player.name;
+                            GUI.Label(new Rect(seat.x + 6, seat.y, seat.width - 10, seat.height), name, captionStyle);
+                        }
+                    }
+                }
+            }
+
+            float button = (inner - 8) / 2;
+            if (GUI.Button(new Rect(x, rect.yMax - 63, button, 49), "创建房间", quietStyle)) creatingRoom = true;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && room != null && RoomState(room) == "等待加入";
+            if (GUI.Button(new Rect(x + button + 8, rect.yMax - 63, button, 49), "加入房间", GUI.enabled ? primaryStyle : quietStyle))
+                JoinRoom(room.code);
+            GUI.enabled = enabled;
+        }
+
+        void DetailLine(float x, float y, float width, string label, string value)
+        {
+            GUI.Label(new Rect(x + 2, y, width * .5f, 25), label, captionStyle);
+            GUI.Label(new Rect(x + width * .46f, y, width * .54f, 25), value, rightValueStyle);
+        }
+
+        void DrawRoomDialog(float w, float h)
+        {
+            float width = Mathf.Min(w - 48, creatingRoom ? 860 : 520);
+            var rect = new Rect((w - width) * .5f, 106, width, creatingRoom ? 475 : 316);
+            PanelFrame(rect, Panel, Edge);
+            Fill(new Rect(rect.x, rect.y, width, 2), Accent);
+            float x = rect.x + 22, y = rect.y + 16, inner = width - 44;
+            string title = creatingRoom ? "创建房间" : codeEntry ? "通过房间码加入" : "连接设置";
+            GUI.Label(new Rect(x, y + 4, inner - 110, 38), title, sectionStyle);
+            if (GUI.Button(new Rect(rect.xMax - 109, y, 87, 44), "返回", quietStyle))
+                creatingRoom = codeEntry = lobbyConnection = false;
+            if (lobbyConnection)
+            {
+                GUI.Label(new Rect(x, y + 62, inner, 25), "大厅服务地址", captionStyle);
+                CoordinatorUrl = GUI.TextField(new Rect(x, y + 89, inner, 43), CoordinatorUrl, 300);
+                if (GUI.Button(new Rect(x, rect.yMax - 76, inner, 52), "保存并刷新", primaryStyle))
+                {
+                    CoordinatorUrl = CoordinatorUrl.Trim();
+                    rooms = Array.Empty<RoomRecord>();
+                    selectedRoomCode = "";
+                    lobbyScroll = Vector2.zero;
+                    PlayerPrefs.SetString("lobbyCoordinatorUrl", CoordinatorUrl);
+                    PlayerPrefs.Save();
+                    lobbyConnection = false;
+                    refreshAt = 0;
+                    StartCoroutine(GetRooms());
+                }
+                return;
+            }
+
+            GUI.Label(new Rect(x, y + 62, inner, 25), "玩家代号", captionStyle);
+            nameText = GUI.TextField(new Rect(x, y + 90, inner, 42), nameText, 18);
+            if (codeEntry)
+            {
+                GUI.Label(new Rect(x, y + 143, inner, 25), "房间码", captionStyle);
+                codeText = GUI.TextField(new Rect(x, y + 169, inner, 42), codeText, 5);
+                if (GUI.Button(new Rect(x, rect.yMax - 76, inner, 52), "加入房间", primaryStyle))
+                {
+                    SavePlayerName();
+                    JoinRoom(codeText);
+                }
+                return;
+            }
+
+            GUI.Label(new Rect(x, y + 145, inner, 25), "地图", captionStyle);
+            float cardWidth = (inner - 16) / Arenas.Count;
+            for (int i = 0; i < Arenas.Count; i++)
+            {
+                var tile = new Rect(x + (cardWidth + 8) * i, y + 173, cardWidth, 139);
+                PanelFrame(tile, i == mapIndex ? GoldDark : Card, i == mapIndex ? Accent : Edge);
+                Preview(new Rect(tile.x + 2, tile.y + 2, tile.width - 4, tile.height - 36), i);
+                GUI.Label(new Rect(tile.x + 10, tile.yMax - 31, tile.width - 20, 27), Arenas.Name(i), captionStyle);
+                if (GUI.Button(tile, GUIContent.none, GUIStyle.none)) mapIndex = i;
+            }
+
+            GUI.Label(new Rect(x, y + 331, 114, 35), $"人数上限  {capacity}", captionStyle);
+            capacity = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(x + 118, y + 340, inner * .32f, 24), capacity, 2, 8));
+            listed = GUI.Toggle(new Rect(rect.xMax - 143, y + 331, 115, 35), listed, "公开房间");
+            if (GUI.Button(new Rect(x, rect.yMax - 69, inner, 49), "创建房间", primaryStyle))
+            {
+                SavePlayerName();
+                CreateRoom();
+            }
+        }
+
+        void SavePlayerName()
+        {
+            nameText = nameText.Trim();
+            if (nameText.Length == 0) nameText = "游骑兵";
+            PlayerPrefs.SetString("lobbyPlayerName", nameText);
+            PlayerPrefs.Save();
+        }
+
+        void DrawLoading(float w, float h)
+        {
+            FrontendBackdrop(w, h);
+            Preview(new Rect(0, 0, w, h), mapIndex);
+            if (Event.current.type == EventType.Repaint)
+                GUI.DrawTexture(new Rect(0, 0, w, h), imageShade);
+            Fill(new Rect(26, h - 180, 3, 86), Accent);
+            GUI.Label(new Rect(46, h - 186, w - 92, 62), Arenas.Name(mapIndex), titleStyle);
+            string stage = reconnecting ? "正在重连" : busy ? loadingStage : "等待房主";
+            GUI.Label(new Rect(48, h - 111, w - 96, 36), stage, sectionStyle);
+            var track = new Rect(46, h - 43, w - 92, 3);
+            Fill(track, Edge);
+            float segment = track.width * .16f;
+            float position = Mathf.Repeat(Time.unscaledTime * .55f, 1f) * (track.width - segment);
+            Fill(new Rect(track.x + position, track.y, segment, 3), Accent);
+            if (reconnecting && GUI.Button(new Rect(w - 142, h - 111, 96, 43), "返回", quietStyle)) LeaveGame();
+        }
+
+        void DrawReadyRoom(float w, float h)
+        {
+            Preview(new Rect(0, 0, w, h), mapIndex);
+            Fill(new Rect(0, 0, w, h), new Color(.02f, .03f, .045f, .46f));
+            Fill(new Rect(0, 0, w, 78), Panel);
+            Fill(new Rect(26, 26, 3, 26), Accent);
+            GUI.Label(new Rect(40, 20, 240, 46), "准备房间", sectionStyle);
+            if (GUI.Button(new Rect(w - 135, 17, 111, 46), "离开房间", quietStyle)) LeaveGame();
+            float width = Mathf.Min(w - 48, 496);
+            var panel = new Rect(24, h - 276, width, 252);
+            PanelFrame(panel, Panel, Edge);
+            Fill(new Rect(panel.x, panel.y, 3, panel.height), Accent);
+            float x = panel.x + 19, y = panel.y + 17;
+            GUI.Label(new Rect(x, y, width - 38, 53), Arenas.Name(mapIndex), imageNameStyle);
+            int players = manager.IsHost ? manager.ConnectedClientsIds.Count : Mathf.Max(1, confirmedPlayers);
+            GUI.Label(new Rect(x, y + 65, width - 38, 28), $"玩家  {players}/{capacity}", captionStyle);
+            if (GUI.Button(new Rect(x, y + 102, width - 38, 46), $"房间码  {roomCode}   复制", quietStyle))
+            {
+                GUIUtility.systemCopyBuffer = roomCode;
+                status = "房间码已复制";
+            }
+            if (manager.IsHost)
+            {
+                bool wasEnabled = GUI.enabled;
+                GUI.enabled = wasEnabled && players >= 2;
+                if (GUI.Button(new Rect(x, y + 157, width - 38, 48), "开始对局", primaryStyle)) StartOnlineMatch();
+                GUI.enabled = wasEnabled;
+            }
+            else GUI.Label(new Rect(x, y + 159, width - 38, 44), "等待房主开始", sectionStyle);
+            if (status == "房间码已复制")
+                GUI.Label(new Rect(x, y + 207, width - 38, 26), status, captionStyle);
+        }
+
+        void DrawSettingsPanel(float w, float h)
+        {
+            FrontendBackdrop(w, h);
+            DrawHeader(w, true);
+            if (showHudEditor && MobileInput.Instance!=null)
+            {
+                MobileInput.Instance.DrawLayoutEditor(w,h);
+                if(GUI.Button(new Rect((w-118)*.5f,h-61,118,43),"完成",primaryStyle))
+                {
+                    showHudEditor=false;
+                    PlayerPrefs.Save();
+                }
+                return;
+            }
+            float side = Mathf.Clamp(w * .22f, 145, 230);
+            var nav = new Rect(24, 96, side, h - 120);
+            PanelFrame(nav, Panel, Edge);
+            GUI.Label(new Rect(nav.x + 16, nav.y + 18, nav.width - 32, 37), "设置", sectionStyle);
+            for (int i = 0; i < SettingsTabs.Length; i++)
+                if (GUI.Button(new Rect(nav.x + 9, nav.y + 70 + 59 * i, nav.width - 18, 48),
+                    SettingsTabs[i], i == settingsTab ? selectedStyle : navStyle))
+                {
+                    settingsTab = i;
+                    settingsScroll = Vector2.zero;
+                }
+            var panel = new Rect(nav.xMax + 16, nav.y, w - nav.xMax - 40, nav.height);
+            PanelFrame(panel, Panel, Edge);
+            GUI.Label(new Rect(panel.x + 22, panel.y + 16, panel.width - 44, 45), SettingsTabs[settingsTab], sectionStyle);
+            Fill(new Rect(panel.x + 22, panel.y + 67, panel.width - 44, 1), Edge);
+            GUILayout.BeginArea(new Rect(panel.x + 22, panel.y + 83, panel.width - 44, panel.height - 101));
+            settingsScroll = GUILayout.BeginScrollView(settingsScroll);
+            switch (settingsTab)
+            {
+                case 1: DrawControlSettings(); break;
+                case 2: DrawAudioSettings(); break;
+                default: DrawGraphicsSettings(); break;
+            }
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+    }
+}
