@@ -50,6 +50,7 @@ namespace SaltLine
                 ApplyQuality();
             }
         }
+        public static bool InvertGyro { get => PlayerPrefs.GetInt("invertGyroscope",0)==1; set => PlayerPrefs.SetInt("invertGyroscope",value?1:0); }
         public static int Gyro { get => Mathf.Clamp(PlayerPrefs.GetInt("gyro",0),0,2); set => PlayerPrefs.SetInt("gyro",Mathf.Clamp(value,0,2)); }
         public static float GyroGain { get => PlayerPrefs.GetFloat("gyroGain",1f); set=>PlayerPrefs.SetFloat("gyroGain",Mathf.Clamp(value,.25f,3f)); }
 

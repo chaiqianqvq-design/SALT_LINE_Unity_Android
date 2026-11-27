@@ -47,7 +47,7 @@ namespace SaltLine
 
             public Rect GetKey(int index) => index switch
             {
-                0=>Fire, 1=>Aim, 2=>Jump, 3=>Crouch, 4=>Reload, _=>Sprint
+                0=>Fire, 1=>Aim, 2=>Jump, 3=>Crouch, 4=>Reload, 5=>Sprint, 6=>Primary, 7=>Sidearm, _=>Knife
             };
 
             public void SetKey(int index,Rect rect)
@@ -60,6 +60,9 @@ namespace SaltLine
                     case 3: Crouch=rect;break;
                     case 4: Reload=rect;break;
                     case 5: Sprint=rect;break;
+                    case 6: Primary=rect;break;
+                    case 7: Sidearm=rect;break;
+                    case 8: Knife=rect;break;
                 }
             }
 
@@ -211,7 +214,8 @@ namespace SaltLine
             {
                 Input.gyro.enabled=true;
                 Vector3 speed=Input.gyro.rotationRateUnbiased;
-                look+=new Vector2(-speed.y,speed.x)*Time.deltaTime*GameSettings.GyroGain;
+                float pitch=GameSettings.InvertGyro?-speed.x:speed.x;
+                look+=new Vector2(-speed.y,pitch)*Time.deltaTime*GameSettings.GyroGain;
             }
         }
         public static Vector2 GetLook() {if(GameplayBlocked)return Vector2.zero;Read();Vector2 output=look;look=Vector2.zero;return output;}
@@ -231,7 +235,6 @@ namespace SaltLine
             jump=false;reload=false;trigger=false;nextEquip=0;
             return p;
         }
-        GUIStyle touchStyle;
         Texture2D disc, rim;
         static readonly Color Glass=new Color(.064f,.079f,.098f);
         static readonly Color Edge=new Color(.67f,.73f,.79f);
@@ -268,10 +271,7 @@ namespace SaltLine
             if(!active || GameplayBlocked || !Application.isMobilePlatform || Event.current.type!=EventType.Repaint)return;
             var controls=Layout();
             float alpha=Mathf.Clamp(PlayerPrefs.GetFloat("hudAlpha",.68f),.24f,1f);
-            if(touchStyle==null)
-                touchStyle=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontStyle=FontStyle.Bold,wordWrap=false};
             if(disc==null){disc=CircleMask(false);rim=CircleMask(true);CreateGlyphs();}
-            touchStyle.fontSize=Mathf.RoundToInt(Mathf.Clamp(controls.Fire.width*.19f,13f,34f));
             Color previous=GUI.color;
             DrawKey(controls.Fire,0,fire,alpha,true);
             DrawKey(controls.Aim,1,Aiming,alpha);
@@ -280,10 +280,9 @@ namespace SaltLine
             DrawKey(controls.Reload,4,reload,alpha);
             DrawKey(controls.Sprint,5,sprint,alpha);
 
-            DrawWeapon(controls.Primary,selectedWeapon<3?Weapons.Get(selectedWeapon).Name:"主武器",selectedWeapon<3,alpha);
-            DrawWeapon(controls.Sidearm,"手枪",selectedWeapon==Weapons.FirstPistol,alpha);
-            DrawWeapon(controls.Knife,selectedWeapon>=Weapons.FirstKnife?Weapons.Get(selectedWeapon).Name:"刀具",
-                selectedWeapon>=Weapons.FirstKnife,alpha);
+            DrawWeapon(controls.Primary,6,selectedWeapon<3,alpha);
+            DrawWeapon(controls.Sidearm,7,selectedWeapon==Weapons.FirstPistol,alpha);
+            DrawWeapon(controls.Knife,8,selectedWeapon>=Weapons.FirstKnife,alpha);
 
             Vector2 origin=moveFinger<0?controls.Stick:moveStart;
             float radius=controls.StickRadius;
@@ -309,18 +308,16 @@ namespace SaltLine
                 pressed||main?Glass:Color.white,alpha);
         }
 
-        void DrawWeapon(Rect screenRect,string label,bool selected,float alpha)
+        void DrawWeapon(Rect screenRect,int key,bool selected,float alpha)
         {
+            if(screenRect.width<=0f)return;
             Rect rect=GuiRect(screenRect);
             Tint(rect,Texture2D.whiteTexture,Glass,alpha*.88f);
             Tint(new Rect(rect.x,rect.yMax-Mathf.Max(2f,rect.height*.06f),rect.width,Mathf.Max(2f,rect.height*.06f)),
                 Texture2D.whiteTexture,selected?Active:Edge,alpha);
-            touchStyle.normal.textColor=selected?Active:Color.white;
-            int size=touchStyle.fontSize;
-            touchStyle.fontSize=Mathf.Min(size,Mathf.RoundToInt(rect.width*.15f));
-            GUI.color=new Color(1f,1f,1f,alpha);
-            GUI.Label(rect,label,touchStyle);
-            touchStyle.fontSize=size;
+            float glyphSize=rect.height*.76f;
+            Tint(Centered(rect.center.x,rect.center.y,glyphSize,glyphSize),glyphs[key],
+                selected?Active:Color.white,alpha);
         }
 
         static void Tint(Rect rect,Texture texture,Color color,float alpha)

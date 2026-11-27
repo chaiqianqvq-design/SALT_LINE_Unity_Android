@@ -5,7 +5,7 @@ namespace SaltLine
 {
     public sealed partial class MobileInput
     {
-        public static readonly string[] Keys={"开火","开镜","跳跃","下蹲","换弹","冲刺"};
+        public static readonly string[] Keys={"开火","开镜","跳跃","下蹲","换弹","冲刺","主武器","手枪","刀具"};
         const int LayoutSlots=3;
         static readonly KeyLayout[][] savedLayouts=new KeyLayout[LayoutSlots][];
         static int layoutSlot=-1;
@@ -70,11 +70,11 @@ namespace SaltLine
         {
             KeyLayout config=SavedLayout[index];
             if(config.Hidden)return Rect.zero;
-            float size=original.width*config.Scale;
+            Vector2 size=original.size*config.Scale;
             Vector2 center=config.Moved?area.position+Vector2.Scale(area.size,config.Position):original.center;
-            center.x=Mathf.Clamp(center.x,area.xMin+size/2f,area.xMax-size/2f);
-            center.y=Mathf.Clamp(center.y,area.yMin+size/2f,area.yMax-size/2f);
-            return Centered(center.x,center.y,size,size);
+            center.x=Mathf.Clamp(center.x,area.xMin+size.x/2f,area.xMax-size.x/2f);
+            center.y=Mathf.Clamp(center.y,area.yMin+size.y/2f,area.yMax-size.y/2f);
+            return Centered(center.x,center.y,size.x,size.y);
         }
 
         static void SaveKey(int i,KeyLayout config)
@@ -114,8 +114,9 @@ namespace SaltLine
                 if(GUI.Button(new Rect(23+i*104,footer,96,43),$"布局 {i+1}"+(Slot==i?" ✓":""))) {Slot=i;PlayerPrefs.Save();}
             if(GUI.Button(new Rect(w-126,footer,101,43),"恢复默认"))ResetLayout();
             float header=93;
+            float tab=(w-48)/Keys.Length;
             for(int i=0;i<Keys.Length;i++)
-                if(GUI.Button(new Rect(24+i*104,header,97,42),Keys[i]+(editorKey==i?" ✓":"")))editorKey=i;
+                if(GUI.Button(new Rect(24+i*tab,header,tab-4,42),Keys[i],i==editorKey?GUI.skin.box:GUI.skin.button))editorKey=i;
             KeyLayout selected=SavedLayout[editorKey];
             GUI.Label(new Rect(24,146,110,33),"按钮大小");
             float size=GUI.HorizontalSlider(new Rect(135,157,140,26),selected.Scale,.65f,1.5f);
@@ -142,8 +143,9 @@ namespace SaltLine
                 if(key.width<=0f)continue;
                 Vector2 middle=board.position+new Vector2(key.center.x/preview.Safe.width*board.width,
                     (1f-key.center.y/preview.Safe.height)*board.height);
-                float diameter=key.width*board.height/preview.Safe.height;
-                Rect hit=Centered(middle.x,middle.y,diameter,diameter);
+                float diameter=key.height*board.height/preview.Safe.height;
+                float shapeWidth=key.width/key.height*diameter;
+                Rect hit=Centered(middle.x,middle.y,shapeWidth,diameter);
                 Tint(hit,disc,i==editorKey?Active:Edge,i==editorKey?.9f:.33f);
                 Tint(hit,rim,i==editorKey?Active:Edge,.9f);
                 Tint(Centered(middle.x,middle.y,diameter*.59f,diameter*.59f),glyphs[i],
@@ -236,9 +238,21 @@ namespace SaltLine
                 case 4:
                     Arc(16,.6f,16);Line(43,36,34,35);Line(43,36,43,44);
                     break;
-                default:
+                case 5:
                     Line(12,39,28,50);Line(28,50,44,39);Line(12,28,28,39);Line(28,39,44,28);
                     Line(12,17,28,28);Line(28,28,44,17);
+                    break;
+                case 6:
+                    Line(5,24,14,33);Line(14,33,45,33);Line(39,30,52,30);Line(5,24,21,24);
+                    Line(21,24,26,31);Line(27,28,27,18);Line(27,18,34,18);Line(34,18,32,29);
+                    break;
+                case 7:
+                    Line(11,35,44,35);Line(44,35,44,29);Line(44,29,29,29);Line(29,29,23,18);
+                    Line(23,18,14,18);Line(14,18,18,30);Line(18,30,11,30);Line(11,30,11,35);
+                    break;
+                default:
+                    Line(12,15,23,26);Line(21,29,27,23);Line(25,25,44,43);Line(44,43,36,40);
+                    Line(36,40,22,29);Line(19,27,13,20);
                     break;
             }
             return path;
