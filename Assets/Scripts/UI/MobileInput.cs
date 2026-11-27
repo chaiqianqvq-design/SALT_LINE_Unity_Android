@@ -13,7 +13,11 @@ namespace SaltLine
         private static bool trigger;
         static readonly KeyCode[] EquipKeys={KeyCode.Alpha1,KeyCode.Alpha2,KeyCode.Alpha3,
             KeyCode.Alpha4,KeyCode.Alpha5,KeyCode.Alpha6,KeyCode.Alpha7};
-        private static int moveFinger=-1, lookFinger=-1, fireFinger=-1, aimFinger=-1, sprintFinger=-1;
+        private static int moveFinger=-1, lookFinger=-1, fireFinger=-1, aimFinger=-1, sprintFinger=-1, crouchFinger=-1;
+        private static int lastCrouchMode=-1;
+        private static bool crouchToggle;
+        private static float crouchPressedAt;
+        private const float TapMaxSeconds=.22f;
         private static float aimPressedAt;
         private static bool aimDragged;
         private static Vector2 moveStart;
@@ -30,9 +34,9 @@ namespace SaltLine
 
         static void ClearTouches()
         {
-            trigger=fire=aimHold=aimToggle=aimDragged=jump=crouch=sprint=reload=false;
+            trigger=fire=aimHold=aimToggle=aimDragged=jump=crouch=crouchToggle=sprint=reload=false;
             move=look=Vector2.zero;
-            moveFinger=lookFinger=fireFinger=aimFinger=sprintFinger=-1;
+            moveFinger=lookFinger=fireFinger=aimFinger=sprintFinger=crouchFinger=-1;
             nextEquip=0;
         }
 
@@ -131,6 +135,13 @@ namespace SaltLine
                 return;
             }
             var controls=Layout();
+            int crouchMode=GameSettings.CrouchMode;
+            if(lastCrouchMode!=crouchMode)
+            {
+                lastCrouchMode=crouchMode;
+                crouchToggle=false;
+                crouchFinger=-1;
+            }
             for(int i=0;i<Input.touchCount;i++)
             {
                 Touch touch=Input.GetTouch(i);
@@ -142,10 +153,16 @@ namespace SaltLine
                     if(id==lookFinger)lookFinger=-1;
                     if(id==fireFinger)fireFinger=-1;
                     if(id==sprintFinger)sprintFinger=-1;
+                    if(id==crouchFinger)
+                    {
+                        if(touch.phase==TouchPhase.Ended && crouchMode==2 &&
+                            Time.unscaledTime-crouchPressedAt<TapMaxSeconds)crouchToggle=!crouchToggle;
+                        crouchFinger=-1;
+                    }
                     if(id==aimFinger)
                     {
                         if(touch.phase==TouchPhase.Ended && GameSettings.AimMode==2 &&
-                            Time.unscaledTime-aimPressedAt<.22f && !aimDragged)aimToggle=!aimToggle;
+                            Time.unscaledTime-aimPressedAt<TapMaxSeconds && !aimDragged)aimToggle=!aimToggle;
                         aimFinger=-1;
                     }
                     continue;
@@ -168,7 +185,15 @@ namespace SaltLine
                     }
                     else if(InCircle(p,controls.Sprint)){if(sprintFinger<0)sprintFinger=id;}
                     else if(InCircle(p,controls.Jump))jump=true;
-                    else if(InCircle(p,controls.Crouch))crouch=!crouch;
+                    else if(InCircle(p,controls.Crouch))
+                    {
+                        if(crouchFinger<0)
+                        {
+                            crouchFinger=id;
+                            crouchPressedAt=Time.unscaledTime;
+                            if(crouchMode==0)crouchToggle=!crouchToggle;
+                        }
+                    }
                     else if(InCircle(p,controls.Reload))reload=true;
                     else if(controls.Primary.Contains(p))nextEquip=(byte)(selectedWeapon<3?(selectedWeapon+1)%3+1:1);
                     else if(controls.Sidearm.Contains(p))nextEquip=(byte)(Weapons.FirstPistol+1);
@@ -207,6 +232,7 @@ namespace SaltLine
             }
             fire=fireFinger>=0;
             aimHold=aimFinger>=0 && GameSettings.AimMode!=0;
+            crouch=crouchToggle || (crouchMode!=0 && crouchFinger>=0);
             sprint=sprintFinger>=0;
             if(moveFinger<0)move=Vector2.zero;
             if(GameSettings.AutoSprint && move.y>.83f) sprint=true;

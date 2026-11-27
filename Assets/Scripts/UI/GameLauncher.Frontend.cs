@@ -506,25 +506,22 @@ namespace SaltLine
             PanelFrame(nav, Panel, Edge);
             GUI.Label(new Rect(nav.x + 16, nav.y + 18, nav.width - 32, 37), "设置", sectionStyle);
             for (int i = 0; i < SettingsTabs.Length; i++)
-                if (GUI.Button(new Rect(nav.x + 9, nav.y + 70 + 59 * i, nav.width - 18, 48),
+                if (GUI.Button(new Rect(nav.x + 9, nav.y + 66 + 62 * i, nav.width - 18, 51),
                     SettingsTabs[i], i == settingsTab ? selectedStyle : navStyle))
-                {
                     settingsTab = i;
-                    settingsScroll = Vector2.zero;
-                }
             var panel = new Rect(nav.xMax + 16, nav.y, w - nav.xMax - 40, nav.height);
             PanelFrame(panel, Panel, Edge);
             GUI.Label(new Rect(panel.x + 22, panel.y + 16, panel.width - 44, 45), SettingsTabs[settingsTab], sectionStyle);
             Fill(new Rect(panel.x + 22, panel.y + 67, panel.width - 44, 1), Edge);
             GUILayout.BeginArea(new Rect(panel.x + 22, panel.y + 83, panel.width - 44, panel.height - 101));
-            settingsScroll = GUILayout.BeginScrollView(settingsScroll);
             switch (settingsTab)
             {
-                case 1: DrawControlSettings(); break;
-                case 2: DrawAudioSettings(); break;
+                case 1: DrawViewSettings(); break;
+                case 2: DrawButtonSettings(); break;
+                case 3: DrawGyroSettings(); break;
+                case 4: DrawAudioSettings(); break;
                 default: DrawGraphicsSettings(); break;
             }
-            GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
     }
