@@ -1,0 +1,350 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+
+namespace SaltLine
+{
+    // Unity Transport talks to loopback. The same outer UDP socket handles registration
+    // and peer traffic, so the observed public port belongs to the gameplay path.
+    internal sealed class UdpPunch : IDisposable
+    {
+        const int TagSize = 16, HeaderSize = 13, MaxPayload = 1500;
+        const byte Challenge = 0x43, Introduction = 0x49, Registration = 0x52, Waiting = 0x57;
+        const byte Probe = 1, Response = 2, Data = 3, HostFlag = 128;
+        readonly bool host;
+        readonly int gamePort;
+        readonly IPEndPoint server;
+        readonly Socket outer;
+        readonly Socket local;
+        readonly HMACSHA256 registrationKey;
+        readonly byte[] registration = new byte[49];
+        readonly byte[] receive = new byte[2048];
+        readonly byte[] localReceive = new byte[2048];
+        readonly byte[] transmit = new byte[HeaderSize + MaxPayload + TagSize];
+        readonly byte[] digest = new byte[32];
+        readonly Dictionary<ulong, Peer> peers = new Dictionary<ulong, Peer>();
+        readonly List<ulong> expired = new List<ulong>();
+        EndPoint source = new IPEndPoint(IPAddress.Any, 0);
+        EndPoint localSource = new IPEndPoint(IPAddress.Any, 0);
+        IPEndPoint unityClient;
+        double registerAt;
+        bool challenged;
+        bool disposed;
+
+        sealed class Peer : IDisposable
+        {
+            public readonly byte[] Id = new byte[8];
+            public readonly HMACSHA256 Key;
+            public IPEndPoint Endpoint;
+            public Socket Local;
+            public bool Reached;
+            public double Expires, ProbeUntil, ProbeAt;
+            public uint LastSent, LastReceived;
+            ulong received;
+
+            public Peer(byte[] key)
+            {
+                Key = new HMACSHA256(key);
+                using (var hash = SHA256.Create())
+                    Array.Copy(hash.ComputeHash(key), Id, Id.Length);
+            }
+
+            public bool Accept(uint sequence)
+            {
+                if (sequence == 0) return false;
+                if (sequence > LastReceived)
+                {
+                    uint shift = sequence - LastReceived;
+                    received = shift >= 64 ? 1UL : (received << (int)shift) | 1UL;
+                    LastReceived = sequence;
+                    return true;
+                }
+                uint age = LastReceived - sequence;
+                if (age >= 64 || (received & (1UL << (int)age)) != 0) return false;
+                received |= 1UL << (int)age;
+                return true;
+            }
+
+            public void Dispose()
+            {
+                Local?.Dispose();
+                Key.Dispose();
+            }
+        }
+
+        public bool Ready { get; private set; }
+        public bool CoordinatorReached { get; private set; }
+        public bool PeerIntroduced => peers.Count != 0;
+        public ushort LocalPort => (ushort)((IPEndPoint)local.LocalEndPoint).Port;
+
+        UdpPunch(IPEndPoint server, byte[] ticket, bool host, int gamePort)
+        {
+            this.host = host;
+            this.gamePort = gamePort;
+            this.server = server;
+            outer = Bind(IPAddress.Any);
+            try
+            {
+                if (!host) local = Bind(IPAddress.Loopback);
+                registrationKey = new HMACSHA256(ticket);
+            }
+            catch
+            {
+                local?.Dispose();
+                outer.Dispose();
+                throw;
+            }
+            registration[0] = Registration;
+            using (var hash = SHA256.Create())
+                Array.Copy(hash.ComputeHash(ticket), 0, registration, 1, 16);
+        }
+
+        static Socket Bind(IPAddress address)
+        {
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            try
+            {
+                socket.Bind(new IPEndPoint(address, 0));
+                socket.Blocking = false;
+                return socket;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        public static UdpPunch Start(string address, int port, string ticket, bool host, int gamePort)
+        {
+            if (port < 1 || port > ushort.MaxValue || ticket == null || ticket.Length != 32 ||
+                !IPAddress.TryParse(address, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+                return null;
+            var key = new byte[16];
+            for (int i = 0; i < key.Length; i++)
+                if (!byte.TryParse(ticket.Substring(i * 2, 2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out key[i]))
+                    return null;
+            try { return new UdpPunch(new IPEndPoint(ip, port), key, host, gamePort); }
+            catch (SocketException) { return null; }
+        }
+
+        public void Tick(double now)
+        {
+            if (disposed) return;
+            if ((host || !Ready) && now >= registerAt)
+            {
+                Send(outer, registration, challenged ? registration.Length : 17, server);
+                registerAt = now + (host ? 2 : 0.6);
+            }
+
+            for (int i = 0; i < 128; i++)
+            {
+                int size = Receive(outer, receive, ref source);
+                if (size <= 0) break;
+                var endpoint = (IPEndPoint)source;
+                if (endpoint.Equals(server))
+                    ReadIntroduction(size, now);
+                else
+                    ReadPeer(size, endpoint, now);
+            }
+
+            expired.Clear();
+            foreach (var entry in peers)
+            {
+                var peer = entry.Value;
+                if (now >= peer.Expires)
+                {
+                    expired.Add(entry.Key);
+                    continue;
+                }
+                if (now < peer.ProbeUntil && now >= peer.ProbeAt)
+                {
+                    SendPeer(peer, Probe, 0);
+                    peer.ProbeAt = now + 0.18;
+                }
+                if (host && peer.Local != null)
+                    ForwardLocal(peer, peer.Local);
+                else if (!host && Ready)
+                    ForwardLocal(peer, local);
+            }
+            foreach (ulong id in expired)
+            {
+                peers[id].Dispose();
+                peers.Remove(id);
+            }
+        }
+
+        void ReadIntroduction(int size, double now)
+        {
+            if (size == 17 && receive[0] == Challenge)
+            {
+                Buffer.BlockCopy(receive, 1, registration, 17, 16);
+                if (!registrationKey.TryComputeHash(new ReadOnlySpan<byte>(registration, 0, 33), digest, out _))
+                    return;
+                Buffer.BlockCopy(digest, 0, registration, 33, TagSize);
+                if (!challenged) registerAt = now;
+                challenged = true;
+                return;
+            }
+            if (size == 17 && receive[0] == Waiting && Authentic(registrationKey, receive, size))
+            {
+                CoordinatorReached = true;
+                return;
+            }
+            if (size != 55 || receive[0] != Introduction || !Authentic(registrationKey, receive, size))
+                return;
+
+            CoordinatorReached = true;
+            if (!registrationKey.TryComputeHash(new ReadOnlySpan<byte>(receive, 0, 23), digest, out _))
+                return;
+            var key = new byte[16];
+            for (int i = 0; i < key.Length; i++) key[i] = (byte)(receive[23 + i] ^ digest[i]);
+            var proposed = new Peer(key);
+            ulong id = BinaryPrimitives.ReadUInt64LittleEndian(proposed.Id);
+            var endpoint = new IPEndPoint(new IPAddress(new byte[] { receive[1], receive[2], receive[3], receive[4] }),
+                (receive[5] << 8) | receive[6]);
+            if (peers.TryGetValue(id, out var peer))
+            {
+                proposed.Dispose();
+                if (!peer.Reached) peer.Endpoint = endpoint;
+            }
+            else
+            {
+                if (peers.Count >= (host ? 24 : 1))
+                {
+                    proposed.Dispose();
+                    return;
+                }
+                peer = proposed;
+                peer.Endpoint = endpoint;
+                peer.Expires = now + 25;
+                peers.Add(id, peer);
+            }
+            peer.ProbeUntil = now + 6;
+        }
+
+        void ReadPeer(int size, IPEndPoint endpoint, double now)
+        {
+            if (size < HeaderSize + TagSize || size > transmit.Length) return;
+            byte incoming = receive[0];
+            if (((incoming & HostFlag) != 0) == host) return;
+            byte kind = (byte)(incoming & ~HostFlag);
+            int length = size - HeaderSize - TagSize;
+            if ((kind == Data && length == 0) ||
+                ((kind == Probe || kind == Response) && length != 0) ||
+                (kind != Data && kind != Probe && kind != Response)) return;
+            if (!peers.TryGetValue(BinaryPrimitives.ReadUInt64LittleEndian(new ReadOnlySpan<byte>(receive, 1, 8)), out var peer) ||
+                !Authentic(peer.Key, receive, size) || !peer.Accept(BinaryPrimitives.ReadUInt32LittleEndian(new ReadOnlySpan<byte>(receive, 9, 4)))) return;
+
+            peer.Endpoint = endpoint;
+            peer.Reached = true;
+            peer.Expires = now + 60;
+            if (kind == Probe)
+                SendPeer(peer, Response, 0);
+            else if (kind == Response && !host)
+                Ready = true;
+            else if (kind == Data)
+            {
+                if (host)
+                {
+                    if (peer.Local == null)
+                    {
+                        try
+                        {
+                            peer.Local = Bind(IPAddress.Loopback);
+                            peer.Local.Connect(new IPEndPoint(IPAddress.Loopback, gamePort));
+                        }
+                        catch (SocketException)
+                        {
+                            peer.Local?.Dispose();
+                            peer.Local = null;
+                            return;
+                        }
+                    }
+                    Send(peer.Local, receive, HeaderSize, length, null);
+                }
+                else if (unityClient != null)
+                    Send(local, receive, HeaderSize, length, unityClient);
+            }
+        }
+
+        void ForwardLocal(Peer peer, Socket socket)
+        {
+            for (int i = 0; i < 64; i++)
+            {
+                int size = Receive(socket, localReceive, ref localSource);
+                if (size <= 0) return;
+                if (size > MaxPayload) continue;
+                if (!host)
+                {
+                    var endpoint = (IPEndPoint)localSource;
+                    if (!IPAddress.IsLoopback(endpoint.Address)) continue;
+                    if (unityClient == null) unityClient = endpoint;
+                    if (!unityClient.Equals(endpoint)) continue;
+                }
+                Buffer.BlockCopy(localReceive, 0, transmit, HeaderSize, size);
+                SendPeer(peer, Data, size);
+            }
+        }
+
+        bool Authentic(HMACSHA256 key, byte[] packet, int size)
+        {
+            int length = size - TagSize;
+            if (!key.TryComputeHash(new ReadOnlySpan<byte>(packet, 0, length), digest, out _))
+                return false;
+            int diff = 0;
+            for (int i = 0; i < TagSize; i++) diff |= digest[i] ^ packet[length + i];
+            return diff == 0;
+        }
+
+        void SendPeer(Peer peer, byte kind, int size)
+        {
+            transmit[0] = host ? (byte)(kind | HostFlag) : kind;
+            Buffer.BlockCopy(peer.Id, 0, transmit, 1, peer.Id.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(transmit, 9, 4), ++peer.LastSent);
+            int length = HeaderSize + size;
+            if (!peer.Key.TryComputeHash(new ReadOnlySpan<byte>(transmit, 0, length), digest, out _))
+                return;
+            Buffer.BlockCopy(digest, 0, transmit, length, TagSize);
+            Send(outer, transmit, length + TagSize, peer.Endpoint);
+        }
+
+        static int Receive(Socket socket, byte[] data, ref EndPoint endpoint)
+        {
+            if (!socket.Poll(0, SelectMode.SelectRead)) return 0;
+            try
+            {
+                return socket.Connected ? socket.Receive(data) : socket.ReceiveFrom(data, ref endpoint);
+            }
+            catch (SocketException) { return 0; }
+        }
+
+        static void Send(Socket socket, byte[] data, int length, IPEndPoint endpoint) =>
+            Send(socket, data, 0, length, endpoint);
+
+        static void Send(Socket socket, byte[] data, int offset, int length, IPEndPoint endpoint)
+        {
+            try
+            {
+                if (endpoint == null) socket.Send(data, offset, length, SocketFlags.None);
+                else socket.SendTo(data, offset, length, SocketFlags.None, endpoint);
+            }
+            catch (SocketException) { }
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            foreach (var peer in peers.Values) peer.Dispose();
+            peers.Clear();
+            outer.Dispose();
+            local?.Dispose();
+            registrationKey.Dispose();
+        }
+    }
+}
