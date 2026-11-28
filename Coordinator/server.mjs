@@ -1,5 +1,6 @@
 /** SALT LINE lobby-only coordinator. No movement, damage, world state, game ticks or gameplay relaying. */
 import {createServer} from 'node:http';
+import {activePunchPort, disablePunch, enablePunch, punchReply, startPunchServer} from './punch.mjs';
 import {isIP} from 'node:net';
 import {createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
 
@@ -15,14 +16,23 @@ const cleanName=n=>typeof n==='string'?[...n.trim()].slice(0,18).join('')||'æ¸¸é
 const safeEqual=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
 const json=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(obj));};
 const routeError=(res,status,message)=>json(res,status,{ok:false,error:message});
-function cleanup(rooms,ipActions)
+function cleanup(rooms,ipActions,tickets)
 {
   const now=Date.now();
   for(const [id,r] of rooms)
   {
-    if(now-r.hostSeen>HOST_TTL){rooms.delete(id);continue;}
+    if(now-r.hostSeen>HOST_TTL)
+    {
+      for(const member of r.members.values())disablePunch(tickets,member);
+      rooms.delete(id);
+      continue;
+    }
     for(const [memberId,m] of r.members)
-      if(memberId!==r.hostId&&now-m.seen>GRACE)r.members.delete(memberId);
+      if(memberId!==r.hostId&&now-m.seen>GRACE)
+      {
+        disablePunch(tickets,m);
+        r.members.delete(memberId);
+      }
   }
   for(const [ip,b] of ipActions)if(now-b.seen>120_000)ipActions.delete(ip);
 }
@@ -52,17 +62,26 @@ export function createCoordinator({
   port=Number(process.env.PORT||3001),
   host=process.env.SALTLINE_BIND||'0.0.0.0',
   loopbackProxy=process.env.SALTLINE_LOOPBACK_PROXY==='1',
-  basePath=process.env.SALTLINE_BASE_PATH||''
+  basePath=process.env.SALTLINE_BASE_PATH||'',
+  punchPort=process.env.SALTLINE_PUNCH_PORT ? Number(process.env.SALTLINE_PUNCH_PORT) : null
 }={})
 {
   if(basePath!=='' && basePath!=='/gameapi')throw new Error('Invalid lobby base path');
-  const rooms=new Map(), ipActions=new Map();
+  if(punchPort!==null && (!Number.isInteger(punchPort)||punchPort<0||punchPort>65535))
+    throw new Error('Invalid UDP rendezvous port');
+  const rooms=new Map(), ipActions=new Map(), tickets=new Map();
+  const punch=punchPort===null ? null : startPunchServer(punchPort,tickets);
   const server=createServer(async(req,res)=>{
     let url;
     try{url=new URL(req.url,'http://localhost');}catch{return routeError(res,400,'bad URL');}
     if(!url.pathname.startsWith(basePath+'/'))return routeError(res,404,'not found');
     const path=url.pathname.slice(basePath.length);
-    if(req.method==='GET'&&path==='/healthz')return json(res,200,{ok:true,service:'lobby-only',rooms:rooms.size});
+    if(req.method==='GET'&&path==='/healthz')
+    {
+      const result={ok:true,service:'lobby-only',rooms:rooms.size};
+      if(punch)result.punchPort=activePunchPort(punch);
+      return json(res,200,result);
+    }
     let ip=normalizeIp(req.socket.remoteAddress);
     if(loopbackProxy)
     {
@@ -104,8 +123,9 @@ export function createCoordinator({
       const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now(),confirmed:true};
       const r={code:id,capacity:b.capacity,map:b.map,hostId:hostMember.id,hostSeen:Date.now(),
         endpointIp:ip,port:b.port,protocol:protocolVersion(b.protocol),probePort:0,listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
+      if(punch && r.protocol===7)enablePunch(tickets,r,hostMember);
       rooms.set(id,r);
-      return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port});
+      return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port,...punchReply(hostMember,punch)});
     }
     const found=path.match(/^\/v1\/rooms\/([A-Z2-9]{5})\/(join|resume|heartbeat|leave|start|approve|probe)$/);
     if(!found)return routeError(res,404,'not found');
@@ -128,8 +148,9 @@ export function createCoordinator({
       if(r.phase!=='lobby')return routeError(res,409,'round already started; resume only');
       if(r.members.size>=r.capacity)return routeError(res,409,'room full');
       const m={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now()};
+      if(r.members.get(r.hostId).punchTicket)enablePunch(tickets,r,m);
       r.members.set(m.id,m);
-      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,capacity:r.capacity,players:r.members.size});
+      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,capacity:r.capacity,players:r.members.size,...punchReply(m,punch)});
     }
     const m=memberFor(r,b);
     if(!m)return routeError(res,403,'invalid member token');
@@ -145,7 +166,8 @@ export function createCoordinator({
     {
       if(Date.now()-m.seen>GRACE&&m.id!==r.hostId)return routeError(res,403,'resume window expired');
       m.seen=Date.now();
-      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,phase:r.phase});
+      if(m!==r.members.get(r.hostId) && m.punchTicket)enablePunch(tickets,r,m);
+      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,phase:r.phase,...punchReply(m,punch)});
     }
     if(act==='heartbeat')
     {
@@ -163,7 +185,16 @@ export function createCoordinator({
     }
     if(act==='leave')
     {
-      if(m.id===r.hostId)rooms.delete(r.code);else r.members.delete(m.id);
+      if(m.id===r.hostId)
+      {
+        for(const member of r.members.values())disablePunch(tickets,member);
+        rooms.delete(r.code);
+      }
+      else
+      {
+        disablePunch(tickets,m);
+        r.members.delete(m.id);
+      }
       return json(res,200,{ok:true});
     }
     if(act==='start')
@@ -174,8 +205,14 @@ export function createCoordinator({
     }
   });
   server.listen(port,host);
-  const sweep=setInterval(()=>cleanup(rooms,ipActions),5000);sweep.unref();
-  server.on('close',()=>clearInterval(sweep));
+  const sweep=setInterval(()=>cleanup(rooms,ipActions,tickets),5000);sweep.unref();
+  server.punch=punch;
+  server.on('close',()=>{
+    clearInterval(sweep);
+    if(!punch)return;
+    try{punch.close();}
+    catch(error){if(error.code!=='ERR_SOCKET_DGRAM_NOT_RUNNING')throw error;}
+  });
   return server;
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href)
