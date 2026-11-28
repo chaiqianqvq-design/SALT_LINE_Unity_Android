@@ -59,6 +59,7 @@ namespace SaltLine
             public GameObject Model;
             public Vector3 HipPosition;
             public Vector3 AimPosition;
+            public Vector3 RearSight;
             public Quaternion HipRotation;
             public Quaternion AimRotation;
             public bool HasIronSights;
@@ -313,7 +314,8 @@ namespace SaltLine
             wallWeight=Mathf.Lerp(wallWeight,compression,1f-Mathf.Exp(-(compression>wallWeight?37f:14f)*dt));
             var finalRotation=Quaternion.Euler(-62f*wallWeight,20f*wallWeight,-11f*wallWeight)*actionRotation;
             Bounds finalBounds=RotatedBounds(active.Bounds,finalRotation);
-            float minDepth=weaponCam.nearClipPlane+.026f-finalBounds.min.z;
+            const float hipNear=.015f;
+            float minDepth=hipNear+.026f-finalBounds.min.z;
             if(active.HasIronSights)
             {
                 // The stock can pass behind the camera in ADS. Keep the rear sight in front.
@@ -325,6 +327,11 @@ namespace SaltLine
                 -Vector3.forward*Mathf.Min(wallRetraction,travel);
             finalPose.z=Mathf.Max(finalPose.z,minDepth);
             active.Model.transform.SetLocalPositionAndRotation(finalPose,finalRotation);
+            // Trim the stock on the weapon overlay only. Follow the sight through recoil.
+            float rifleAim=active.HasIronSights && spec.Kind==WeaponClass.Rifle
+                ? ads*(1f-wallWeight)*(1f-equipDip)*(1f-lower) : 0f;
+            float rearDepth=(finalPose+finalRotation*active.RearSight).z;
+            weaponCam.nearClipPlane=Mathf.Lerp(hipNear,Mathf.Max(hipNear,rearDepth-.035f),rifleAim);
             IronSightView=active.HasIronSights && ads>.97f && wallWeight<.065f;
             bool alive=current.hp>0;
             if(active.Model.activeSelf!=alive)active.Model.SetActive(alive);
@@ -579,14 +586,14 @@ namespace SaltLine
                 aimRotation=Quaternion.FromToRotation(front-rear,Vector3.forward);
                 Vector3 sight=aimRotation*rear;
                 // Place the rear sight at eye relief independently of stock length.
-                float eyeRelief=pistol?.27f:spec.Model=="ak47-vulcan"?.20f:.22f;
+                float eyeRelief=pistol?.27f:spec.Model=="ak47-vulcan"?.14f:.12f;
                 float aimDepth=eyeRelief-sight.z;
                 aim=new Vector3(-sight.x,-sight.y,aimDepth);
             }
             holder.SetActive(false);
             return new ViewWeapon {
                 Model=holder,HipPosition=hip,AimPosition=aim,HipRotation=hipRotation,AimRotation=aimRotation,
-                HasIronSights=hasIronSights,Bounds=bounds,Motion=motion,
+                HasIronSights=hasIronSights,RearSight=rear,Bounds=bounds,Motion=motion,
                 Action=action,Magazine=magazine,
                 ActionRest=action==null?Vector3.zero:action.localPosition,
                 MagazineRest=magazine==null?Vector3.zero:magazine.localPosition,
