@@ -801,7 +801,7 @@ namespace SaltLine
             }
             if(local.ScopedView || local.IronSightView)return;
             float cx=aimPoint.x,cy=aimPoint.y;
-            float gap=Mathf.Clamp(local.ReticleSpread*h*.5f,4f,45f);
+            float gap=Mathf.Clamp(local.ReticleSpread*h*.5f,4f,Mathf.Min(w,h)*.45f);
             var color=new Color(.94f,.97f,.95f,.9f);
             Fill(new Rect(cx-1,cy-1,2,2),color);
             Fill(new Rect(cx-gap-7,cy-1,7,2),color);

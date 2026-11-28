@@ -33,6 +33,8 @@ namespace SaltLine
         private bool hasAudioPosition;
         private GameObject visual;
         private Animation characterAnimation;
+        private Transform bodyPivot;
+        private float collapseStarted=-1f;
         private string activeClip;
         private readonly ViewWeapon[] viewWeapons=new ViewWeapon[Weapons.Count];
         private int shownWeapon=-1, heldWeapon=-1;
@@ -44,6 +46,8 @@ namespace SaltLine
         private int lastShotTick;
         public bool ScopedView { get; private set; }
         public bool IronSightView { get; private set; }
+        private float simulationSpeed;
+        private Vector2 movementIntent;
         public float ReticleSpread { get; private set; }
         public float HitMarkerUntil { get; private set; }
         public bool HeadHit { get; private set; }
@@ -70,10 +74,12 @@ namespace SaltLine
 
         void CreateCharacter()
         {
+            bodyPivot=new GameObject("CharacterPose").transform;
+            bodyPivot.SetParent(transform,false);
             var imported=Resources.Load<GameObject>(IsCt?"Models/Loadout/ct-sas":"Models/Loadout/t-phoenix");
             if(imported!=null)
             {
-                visual=Instantiate(imported,transform);
+                visual=Instantiate(imported,bodyPivot);
                 visual.name=IsCt?"SAS":"Phoenix";
                 visual.transform.localPosition=Vector3.zero;
                 visual.transform.localScale=Vector3.one*.88f;
@@ -83,6 +89,7 @@ namespace SaltLine
                 if(characterAnimation!=null)
                 {
                     characterAnimation.playAutomatically=false;
+                    if(IsOwner)characterAnimation.cullingType=AnimationCullingType.AlwaysAnimate;
                     characterAnimation.wrapMode=WrapMode.Loop;
                     foreach(AnimationState clip in characterAnimation)
                         clip.wrapMode=clip.name.EndsWith("_shoot")||clip.name.EndsWith("_reload")||
@@ -94,7 +101,7 @@ namespace SaltLine
             else
             {
                 visual=GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                visual.name="FallbackCharacter";visual.transform.SetParent(transform,false);
+                visual.name="FallbackCharacter";visual.transform.SetParent(bodyPivot,false);
                 visual.transform.localScale=new Vector3(.58f,.85f,.58f);
                 visual.transform.localPosition=new Vector3(0,.85f,0);
                 Destroy(visual.GetComponent<Collider>());
@@ -112,6 +119,7 @@ namespace SaltLine
                 predicted=State;
                 if(IsOwner) {localYaw=State.yaw;localPitch=State.pitch;}
             }
+            if(!IsOwner)ConfigureBodyShadows(visual,false);
             if(IsOwner)
             {
                 if(!IsServer)
@@ -120,7 +128,7 @@ namespace SaltLine
                     predicted=PlayerState.Spawn(spawn,GameSettings.PrimaryWeapon);
                     localYaw=predicted.yaw;
                 }
-                visual.SetActive(false);
+                ConfigureBodyShadows(visual,true);
                 var cameraObject=new GameObject("FPSCamera");
                 cameraObject.transform.SetParent(transform,false);
                 cameraObject.tag="MainCamera";
@@ -175,7 +183,12 @@ namespace SaltLine
                 if(viewCam==null) return;
                 PlayerState current=IsServer?State:predicted;
                 bool alive=current.hp>0;
-                if(alive && !wasAliveForInput)MobileInput.Activate(current.primary);
+                if(alive && !wasAliveForInput)
+                {
+                    movementIntent=Vector2.zero;
+                    simulationSpeed=0f;
+                    MobileInput.Activate(current.primary);
+                }
                 wasAliveForInput=alive;
                 Vector2 look=MobileInput.GetLook();
                 bool aim=alive && MobileInput.Aiming && !Weapons.Get(current.weapon).Melee;
@@ -221,6 +234,8 @@ namespace SaltLine
 
             Vector3 movement=snap?Vector3.zero:transform.position-previous;
             float speed=new Vector2(movement.x,movement.z).magnitude/Mathf.Max(.001f,dt);
+            movement.y=0f;
+            PoseCharacter(current,movement,speed);
             weaponMotion=Mathf.Lerp(weaponMotion,current.grounded?Mathf.Clamp01(speed/5f):0f,bodyBlend);
             stridePhase=Mathf.Repeat(stridePhase+dt*Mathf.Lerp(4f,11f,weaponMotion),2f*Mathf.PI);
             recoil=Mathf.MoveTowards(recoil,0f,dt*4.5f);
@@ -246,7 +261,7 @@ namespace SaltLine
             IronSightView=false;
             if(weaponCam.enabled==ScopedView)weaponCam.enabled=!ScopedView;
             hudBloom=Mathf.MoveTowards(hudBloom,0f,dt*BloomRecoveryPerSecond);
-            float cone=SpreadAngle(spec,current,aiming,speed,hudBloom);
+            float cone=SpreadAngle(spec,current,aiming,simulationSpeed,hudBloom);
             ReticleSpread=Mathf.Tan(cone*Mathf.Deg2Rad)/
                 Mathf.Tan(viewCam.fieldOfView*.5f*Mathf.Deg2Rad);
             if(active==null)return;
@@ -400,25 +415,62 @@ namespace SaltLine
         {
             if(samples.Count==0)return;
             float time=Time.time-Rulebook.ViewDelay;
-            Sample a=samples[0],b=samples[samples.Count-1];
+            Sample b=samples[samples.Count-1],a=samples.Count>1?samples[samples.Count-2]:b;
             for(int i=0;i<samples.Count-1;i++)
                 if(samples[i+1].received>=time){a=samples[i];b=samples[i+1];break;}
             float span=b.received-a.received;
             float t=span<.0001f?1f:Mathf.Clamp01((time-a.received)/span);
             transform.position=Vector3.Lerp(a.state.pos,b.state.pos,t);
             transform.rotation=Quaternion.Euler(0,Mathf.LerpAngle(a.state.yaw*Mathf.Rad2Deg,b.state.yaw*Mathf.Rad2Deg,t),0);
-            if(visual.activeSelf!=(b.state.hp>0))visual.SetActive(b.state.hp>0);
+            if(a.state.hp==0 && b.state.hp>0)transform.position=b.state.pos;
             PlayMovementAudio(b.state,transform.position,false);
-            if(characterAnimation==null||b.state.hp==0)return;
+
             Vector3 movement=b.state.pos-a.state.pos;
             movement.y=0;
             float speed=span>.0001f?movement.magnitude/span:0;
-            var spec=Weapons.Get(b.state.weapon);
+            PoseCharacter(b.state,movement,speed);
+        }
+
+        void ConfigureBodyShadows(GameObject model,bool shadowsOnly)
+        {
+            foreach(var renderer in model.GetComponentsInChildren<Renderer>(true))
+                renderer.shadowCastingMode=shadowsOnly
+                    ?UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly
+                    :UnityEngine.Rendering.ShadowCastingMode.On;
+        }
+
+        void PoseCharacter(PlayerState state,Vector3 movement,float speed)
+        {
+            var spec=Weapons.Get(state.weapon);
             string stance=spec.Melee?"knife":spec.Kind==WeaponClass.Pistol?"pistol":"rifle";
-            if(heldWeapon!=b.state.weapon)AttachWorldItem(spec,b.state.weapon);
-            string action=b.state.reloadUntil>b.state.tick&& !spec.Melee?"reload":
+            if(heldWeapon!=state.weapon)AttachWorldItem(spec,state.weapon);
+            if(state.hp==0)
+            {
+                if(collapseStarted<0f)
+                {
+                    collapseStarted=Time.time;
+                    string crouch=stance+"_crouchIdle";
+                    if(characterAnimation!=null && characterAnimation.GetClip(crouch)!=null)
+                        characterAnimation.CrossFade(crouch,.16f);
+                    activeClip=null;
+                }
+                float fall=Mathf.SmoothStep(0f,1f,(Time.time-collapseStarted)/.58f);
+                float side=IsCt?1f:-1f;
+                bodyPivot.localRotation=Quaternion.Euler(-12f*fall,0f,side*82f*fall);
+                bodyPivot.localPosition=new Vector3(0f,.18f*fall,0f);
+                if(fall>=1f && characterAnimation!=null)characterAnimation.enabled=false;
+                return;
+            }
+            if(collapseStarted>=0f)
+            {
+                collapseStarted=-1f;
+                if(characterAnimation!=null)characterAnimation.enabled=true;
+                bodyPivot.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
+            }
+            if(characterAnimation==null)return;
+            string action=state.reloadUntil>state.tick&& !spec.Melee?"reload":
                 Time.time<remoteShotUntil?"shoot":
-                !b.state.grounded?"jump":b.state.crouch?(speed>.6f?"crouchMove":"crouchIdle"):
+                !state.grounded?"jump":state.crouch?(speed>.6f?"crouchMove":"crouchIdle"):
                 speed>.6f?RunDirection(movement):"idle";
             string clip=stance+"_"+action;
             if(activeClip==clip || characterAnimation.GetClip(clip)==null)return;
@@ -447,6 +499,7 @@ namespace SaltLine
             worldItem.localScale=Vector3.one*1.11f;
             var item=Instantiate(prefab,worldItem,false);
             CenterItemOnGrip(item,worldItem,spec.Melee);
+            ConfigureBodyShadows(item,IsOwner);
             var motion=item.GetComponentInChildren<Animation>();
             if(motion!=null)motion.playAutomatically=false;
         }
@@ -525,8 +578,9 @@ namespace SaltLine
                 front=holder.transform.InverseTransformPoint(mesh.TransformPoint(front));
                 aimRotation=Quaternion.FromToRotation(front-rear,Vector3.forward);
                 Vector3 sight=aimRotation*rear;
-                Bounds aligned=RotatedBounds(bounds,aimRotation);
-                float aimDepth=Mathf.Max(-.12f-aligned.min.z,.28f-sight.z);
+                // Place the rear sight at eye relief independently of stock length.
+                float eyeRelief=pistol?.27f:spec.Model=="ak47-vulcan"?.20f:.22f;
+                float aimDepth=eyeRelief-sight.z;
                 aim=new Vector3(-sight.x,-sight.y,aimDepth);
             }
             holder.SetActive(false);
@@ -570,12 +624,22 @@ namespace SaltLine
             {
                 PlayerInput input=MobileInput.GetMovement(++nextSequence,localYaw,Mathf.Clamp(localPitch-viewLift*Mathf.Deg2Rad,-1.49f,1.49f));
                 if(!input.IsValid()) return;
+                // Shape the input before both prediction and transmission.
+                Vector2 target=Vector2.ClampMagnitude(new Vector2(input.strafe,input.forward),1f);
+                float rate=target.sqrMagnitude<movementIntent.sqrMagnitude ||
+                    Vector2.Dot(target,movementIntent)<0f ? 12f : 8f;
+                movementIntent=Vector2.MoveTowards(movementIntent,target,rate/Rulebook.TickRate);
+                input.strafe=movementIntent.x;
+                input.forward=movementIntent.y;
                 if(IsServer) { serverInputs.Add(input); }
                 else
                 {
                     if(pending.Count>120) pending.RemoveAt(0);
                     pending.Add(input);
+                    Vector3 beforeStep=predicted.pos;
                     Movement.Step(ref predicted,input,WorldFactory.Instance.Arena);
+                    Vector3 step=predicted.pos-beforeStep;
+                    simulationSpeed=new Vector2(step.x,step.z).magnitude*Rulebook.TickRate;
                     predicted.ack=input.sequence;
                     SubmitInputRpc(input);
                 }
@@ -605,6 +669,7 @@ namespace SaltLine
                         SimulateServer(input);
                         Vector3 displacement=State.pos-previous;
                         float speed=new Vector2(displacement.x,displacement.z).magnitude*Rulebook.TickRate;
+                        if(IsOwner)simulationSpeed=speed;
                         ProcessWeapon(input,tick,speed);
                     }
                 }
@@ -785,6 +850,7 @@ namespace SaltLine
         private void ShotFxRpc(byte weapon,Vector3 from,Vector3 to,byte hit)
         {
             var spec=Weapons.Get(weapon);
+            remoteShotUntil=Time.time+(spec.Melee?.31f:.16f);
             if(IsOwner)
             {
                 if(hit>=2)
@@ -810,7 +876,6 @@ namespace SaltLine
             }
             else
             {
-                remoteShotUntil=Time.time+(spec.Melee?.31f:.16f);
                 if(activeClip!=null&&activeClip.EndsWith("_shoot")&&characterAnimation!=null&&visual.activeInHierarchy)
                     characterAnimation.Play(activeClip,PlayMode.StopSameLayer);
             }
