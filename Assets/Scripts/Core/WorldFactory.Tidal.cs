@@ -101,6 +101,7 @@ namespace SaltLine
                 float z=(i/47f-.5f)*(channelLength-.13f);
                 AddHallPart("steel",new Vector3(channelX,.021f,z),new Vector3(.21f,.012f,.075f),.001f);
             }
+            Place("Tidal/tidal-works",Vector3.zero,Vector3.one,0f);
             FlushHallParts();
             AddTidalWetPatches();
         }

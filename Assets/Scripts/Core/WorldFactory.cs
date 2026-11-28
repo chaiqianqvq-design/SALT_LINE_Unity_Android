@@ -75,16 +75,16 @@ namespace SaltLine
                 AddDrainageAndRoadMarkings(index);
                 AddPracticalLighting();
             }
-            AddAmbientReflection();
             RenderSettings.ambientMode=AmbientMode.Trilight;
             RenderSettings.ambientSkyColor=new Color(.53f,.64f,.76f);
-            RenderSettings.ambientEquatorColor=new Color(.34f,.39f,.47f);
+            RenderSettings.ambientEquatorColor=index==2?new Color(.44f,.43f,.39f):new Color(.37f,.41f,.47f);
             RenderSettings.ambientGroundColor=index==2?new Color(.32f,.25f,.17f):new Color(.22f,.25f,.31f);
             RenderSettings.fog=true;
             RenderSettings.fogMode=FogMode.ExponentialSquared;
             RenderSettings.fogColor=index==2?new Color(.54f,.48f,.40f):index==1
                 ?new Color(.24f,.33f,.41f):new Color(.32f,.37f,.43f);
             RenderSettings.fogDensity=index==2?.0026f:index==1?.0035f:.0065f;
+            AddAmbientReflection();
             ApplyLighting(GameSettings.HighQuality);
         }
         string MaterialStyle(string source)
@@ -92,7 +92,7 @@ namespace SaltLine
             switch(source)
             {
                 case "marine": return "painted";
-                case "rust": return "steel";
+                case "rust": return "rust";
                 case "graphite":case "barrier": return "concrete";
                 case "turbine":case "drum": return "steel";
                 case "utility":return "painted";
