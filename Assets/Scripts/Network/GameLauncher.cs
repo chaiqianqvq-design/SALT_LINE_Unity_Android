@@ -45,6 +45,40 @@ namespace SaltLine
         private string status="";
         private string roomCode="",roomToken="",hostAddress="";
         private string loadingStage="正在准备地图";
+        private int loadingPercent;
+
+        [Serializable]
+        sealed class ClientConfig
+        {
+            public int schema;
+            public int udpHandshakeSeconds;
+            public int transportTimeoutSeconds;
+        }
+
+        ClientConfig clientConfig=new ClientConfig { udpHandshakeSeconds=8, transportTimeoutSeconds=8 };
+
+        IEnumerator RefreshClientConfig()
+        {
+            using(var request=UnityWebRequest.Get(CoordinatorUrl+"/client-config.json"))
+            {
+                request.redirectLimit=0;
+                request.timeout=4;
+                yield return request.SendWebRequest();
+                if(request.result!=UnityWebRequest.Result.Success || request.downloadedBytes>4096)yield break;
+                ClientConfig next=null;
+                try { next=JsonUtility.FromJson<ClientConfig>(request.downloadHandler.text); }
+                catch(ArgumentException) {}
+                if(next!=null && next.schema==1 && next.udpHandshakeSeconds>=4 && next.udpHandshakeSeconds<=16 &&
+                    next.transportTimeoutSeconds>=4 && next.transportTimeoutSeconds<=12)
+                    clientConfig=next;
+            }
+        }
+
+        void SetLoadingStage(int percent,string stage)
+        {
+            loadingPercent=percent;
+            loadingStage=stage;
+        }
         private ushort roomPort;
         private int mapIndex=0,capacity=8,settingsTab;
         private bool listed=true,showSettings=false,showPause=false,busy=false;
@@ -92,6 +126,8 @@ namespace SaltLine
         IEnumerator Start()
         {
             busy=true;
+            SetLoadingStage(0,"正在初始化游戏");
+            StartCoroutine(RefreshClientConfig());
             Screen.orientation=ScreenOrientation.LandscapeLeft;
             GameSettings.Apply();manager=NetworkManager.Singleton;
             menuCamera=GameObject.Find("MenuCamera")?.GetComponent<Camera>();
@@ -108,7 +144,6 @@ namespace SaltLine
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
             nameText=PlayerPrefs.GetString(PlayerNameKey,previousName=="游骑兵"?"":previousName);
             yield return CaptureMapPreviews();
-            WorldFactory.Instance.Build(mapIndex);
             busy=false;
         }
         void OnDestroy()
@@ -173,6 +208,7 @@ namespace SaltLine
                     yield return new WaitForSecondsRealtime(1f);
                     continue;
                 }
+                SetLoadingStage(0,"正在恢复房间会话");
                 RoomReply room=null;
                 yield return Post($"/v1/rooms/{roomCode}/resume",new TokenRequest{token=roomToken},reply=>room=reply);
                 if(room!=null && room.ok)
@@ -214,20 +250,28 @@ namespace SaltLine
         IEnumerator ConnectToHost(RoomReply room,float until)
         {
             directFailure="无法连接房主，请重试";
+            var config=clientConfig;
             StartPunch(room,false);
             if(punch!=null)
             {
-                loadingStage="正在尝试异地直连";
-                float deadline=Mathf.Min(until,Time.realtimeSinceStartup+8);
+                SetLoadingStage(40,"正在联系 UDP 协调服务");
+                float deadline=Mathf.Min(until,Time.realtimeSinceStartup+config.udpHandshakeSeconds);
                 while(!punch.Ready && Time.realtimeSinceStartup<deadline)
+                {
+                    if(punch.PeerIntroduced)SetLoadingStage(70,"已取得房主地址，正在验证直连");
+                    else if(punch.CoordinatorReached)SetLoadingStage(55,"协调服务已响应，正在等房主地址");
+                    else if(punch.RegistrationSent)SetLoadingStage(50,"已发出 UDP 注册，正在等确认");
+                    else if(punch.ChallengeReceived)SetLoadingStage(45,"已收到 UDP 挑战，正在发送注册");
                     yield return null;
+                }
                 if(punch.Ready && Time.realtimeSinceStartup<until)
                 {
-                    yield return TryTransport("127.0.0.1",punch.LocalPort,until);
+                    SetLoadingStage(85,"UDP 直连已验证，正在加入对局");
+                    yield return TryTransport("127.0.0.1",punch.LocalPort,until,config.transportTimeoutSeconds);
                     if(manager.IsConnectedClient)yield break;
                     directFailure="已建立直连，但未能完成房间连接";
                 }
-                else if(!punch.CoordinatorReached)directFailure="未收到 UDP 协调服务响应";
+                else if(!punch.CoordinatorReached)directFailure=punch.RegistrationFailure;
                 else if(!punch.PeerIntroduced)directFailure="未收到房主的 UDP 直连地址";
                 else directFailure="双方网络未打通 UDP 直连";
                 StopPunch();
@@ -237,17 +281,17 @@ namespace SaltLine
             // Preserve public and port-forwarded rooms when hole punching is unavailable.
             if(Time.realtimeSinceStartup<until)
             {
-                loadingStage="正在尝试房主端口";
-                yield return TryTransport(hostAddress,roomPort,until);
+                SetLoadingStage(85,"正在尝试房主端口");
+                yield return TryTransport(hostAddress,roomPort,until,config.transportTimeoutSeconds);
             }
         }
 
-        IEnumerator TryTransport(string address,ushort port,float until)
+        IEnumerator TryTransport(string address,ushort port,float until,int timeoutSeconds)
         {
             ConfigureClient(address,port);
             manager.NetworkConfig.ConnectionData=ClientPayload();
             if(!manager.StartClient())yield break;
-            float deadline=Mathf.Min(until,Time.realtimeSinceStartup+8);
+            float deadline=Mathf.Min(until,Time.realtimeSinceStartup+timeoutSeconds);
             while(manager.IsListening && !manager.IsConnectedClient && Time.realtimeSinceStartup<deadline)
                 yield return null;
             if(manager.IsConnectedClient)yield break;
@@ -288,14 +332,16 @@ namespace SaltLine
             roomToken="";
             capacity=online?Mathf.Clamp(capacity,2,8):8;
             busy=true;
-            loadingStage=online?"正在创建房间":"正在进入训练";
+            SetLoadingStage(0,"正在生成地图");
             StartCoroutine(BeginHost());
         }
 
         IEnumerator BeginHost()
         {
-            yield return null;
+            yield return new WaitForEndOfFrame();
             WorldFactory.Instance.Build(mapIndex);
+            SetLoadingStage(50,"正在启动对局");
+            yield return new WaitForEndOfFrame();
             ConfigureHost();
             if(!manager.StartHost())
             {
@@ -322,6 +368,7 @@ namespace SaltLine
             {
                 NetworkRound.Instance?.StartMatch();busy=false;status="单人训练";yield break;
             }
+            SetLoadingStage(80,"正在向大厅发布房间");
             bool registered=false;
             var req=new RoomRequest{name=PlayerName,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed,protocol=NetworkProtocol};
             yield return Post("/v1/rooms",req,reply=>{
@@ -353,7 +400,7 @@ namespace SaltLine
                 return;
             }
             busy=true;Practice=false;
-            loadingStage="正在连接房间";
+            SetLoadingStage(0,"正在验证房间和版本");
             StartCoroutine(JoinRoutine(code));
         }
         IEnumerator JoinRoutine(string code)
@@ -387,9 +434,11 @@ namespace SaltLine
             confirmedPlayers=1;
             roomPort=(ushort)found.port;
             mapIndex=joinedMap;
+            SetLoadingStage(20,"房间已验证，正在生成地图");
+            yield return new WaitForEndOfFrame();
             WorldFactory.Instance.Build(mapIndex);
             shouldReconnect=false;
-            yield return ConnectToHost(found,Time.realtimeSinceStartup+26);
+            yield return ConnectToHost(found,Time.realtimeSinceStartup+clientConfig.udpHandshakeSeconds+2*clientConfig.transportTimeoutSeconds+2);
             if(!manager.IsConnectedClient)
             {
                 LeaveGame();
@@ -872,13 +921,13 @@ namespace SaltLine
         {
             mapIndex=index;
             busy=true;
-            loadingStage="正在准备地图";
+            SetLoadingStage(0,"正在生成地图");
             StartCoroutine(ChangeMap());
         }
 
         IEnumerator ChangeMap()
         {
-            yield return null;
+            yield return new WaitForEndOfFrame();
             WorldFactory.Instance.Build(mapIndex);
             busy=false;
         }

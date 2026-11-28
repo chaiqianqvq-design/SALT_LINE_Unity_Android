@@ -32,6 +32,12 @@ namespace SaltLine
         IPEndPoint unityClient;
         double registerAt;
         bool challenged;
+        bool receivedCoordinatorPacket;
+        bool receivedOtherPacket;
+        bool challengeReceived;
+        bool registrationSent;
+        SocketError? registrationSendError;
+        SocketError? receiveError;
         bool disposed;
 
         sealed class Peer : IDisposable
@@ -77,6 +83,22 @@ namespace SaltLine
 
         public bool Ready { get; private set; }
         public bool CoordinatorReached { get; private set; }
+        public bool ChallengeReceived => challengeReceived;
+        public bool RegistrationSent => registrationSent;
+
+        public string RegistrationFailure
+        {
+            get
+            {
+                if (registrationSendError.HasValue) return $"UDP 发送失败（{registrationSendError.Value}）";
+                if (registrationSent) return "UDP 注册已发出，但未收到有效确认";
+                if (challengeReceived) return "UDP 挑战已收到，但注册未成功发送";
+                if (receivedCoordinatorPacket) return "收到 UDP 回包，但握手格式不符";
+                if (receiveError.HasValue) return $"UDP 接收失败（{receiveError.Value}）";
+                if (receivedOtherPacket) return "收到 UDP 数据，但来源不是协调服务";
+                return "手机未收到 UDP 协调服务回包";
+            }
+        }
         public bool PeerIntroduced => peers.Count != 0;
         public ushort LocalPort => (ushort)((IPEndPoint)local.LocalEndPoint).Port;
 
@@ -137,19 +159,42 @@ namespace SaltLine
             if (disposed) return;
             if ((host || !Ready) && now >= registerAt)
             {
-                Send(outer, registration, challenged ? registration.Length : 17, server);
+                try
+                {
+                    int length = challenged ? registration.Length : 17;
+                    if (outer.SendTo(registration, 0, length, SocketFlags.None, server) == length)
+                    {
+                        registrationSent |= challenged;
+                        registrationSendError = null;
+                    }
+                }
+                catch (SocketException error) { registrationSendError = error.SocketErrorCode; }
                 registerAt = now + (host ? 2 : 0.6);
             }
 
             for (int i = 0; i < 128; i++)
             {
-                int size = Receive(outer, receive, ref source);
+                int size;
+                try { size = ReceivePacket(outer, receive, ref source); }
+                catch (SocketException error)
+                {
+                    if (error.SocketErrorCode != SocketError.WouldBlock &&
+                        error.SocketErrorCode != SocketError.TryAgain)
+                        receiveError = error.SocketErrorCode;
+                    break;
+                }
                 if (size <= 0) break;
                 var endpoint = (IPEndPoint)source;
                 if (endpoint.Equals(server))
+                {
+                    receivedCoordinatorPacket = true;
                     ReadIntroduction(size, now);
+                }
                 else
+                {
+                    receivedOtherPacket = true;
                     ReadPeer(size, endpoint, now);
+                }
             }
 
             expired.Clear();
@@ -182,6 +227,7 @@ namespace SaltLine
         {
             if (size == 17 && receive[0] == Challenge)
             {
+                challengeReceived = true;
                 Buffer.BlockCopy(receive, 1, registration, 17, 16);
                 if (!registrationKey.TryComputeHash(new ReadOnlySpan<byte>(registration, 0, 33), digest, out _))
                     return;
@@ -315,12 +361,14 @@ namespace SaltLine
 
         static int Receive(Socket socket, byte[] data, ref EndPoint endpoint)
         {
-            if (!socket.Poll(0, SelectMode.SelectRead)) return 0;
-            try
-            {
-                return socket.Connected ? socket.Receive(data) : socket.ReceiveFrom(data, ref endpoint);
-            }
+            try { return ReceivePacket(socket, data, ref endpoint); }
             catch (SocketException) { return 0; }
+        }
+
+        static int ReceivePacket(Socket socket, byte[] data, ref EndPoint endpoint)
+        {
+            if (!socket.Poll(0, SelectMode.SelectRead)) return 0;
+            return socket.Connected ? socket.Receive(data) : socket.ReceiveFrom(data, ref endpoint);
         }
 
         static void Send(Socket socket, byte[] data, int length, IPEndPoint endpoint) =>
