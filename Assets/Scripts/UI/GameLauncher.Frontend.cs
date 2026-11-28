@@ -20,6 +20,22 @@ namespace SaltLine
         private string probingRoom="";
         private readonly Dictionary<string,(int ms,float until)> roomLatency=new Dictionary<string,(int,float)>();
         private readonly List<RoomRecord> visibleRooms = new List<RoomRecord>();
+        private static readonly string[] ConnectionLabels = {"自动直连", "仅 UDP 打洞", "房主端口", "服务器中继"};
+        private static readonly string[] ConnectionDescriptions = {
+            "先尝试 UDP 打洞，失败后尝试房主端口。",
+            "仅通过 UDP 打洞与房主直连。",
+            "房主有可从公网访问的游戏端口时使用。",
+            "经大厅服务器转发到房主。房间需支持中继，延迟取决于服务器线路。"
+        };
+        private ConnectionMode SavedConnectionMode
+        {
+            get
+            {
+                int saved = PlayerPrefs.GetInt(ConnectionModeKey);
+                return saved >= 0 && saved < ConnectionLabels.Length
+                    ? (ConnectionMode)saved : ConnectionMode.AutomaticDirect;
+            }
+        }
 
         IEnumerator CaptureMapPreviews()
         {
@@ -272,7 +288,8 @@ namespace SaltLine
                 GUI.EndScrollView();
             }
 
-            if (selected!=null && Event.current.type==EventType.Repaint && probingRoom.Length==0 &&
+            if (SavedConnectionMode!=ConnectionMode.Relay && selected!=null &&
+                Event.current.type==EventType.Repaint && probingRoom.Length==0 &&
                 (!roomLatency.TryGetValue(selected.code,out var sample) || Time.unscaledTime>=sample.until))
             {
                 probingRoom=selected.code;
@@ -365,6 +382,7 @@ namespace SaltLine
 
         string ReadLatency(string code)
         {
+            if(SavedConnectionMode==ConnectionMode.Relay)return "—";
             if(roomLatency.TryGetValue(code,out var result) && result.ms>0 && Time.unscaledTime<result.until)
                 return $"约 {result.ms} ms";
             return probingRoom==code?"检测中":"—";
@@ -491,7 +509,8 @@ namespace SaltLine
             float x = panel.x + 19, y = panel.y + 17;
             GUI.Label(new Rect(x, y, width - 38, 53), Arenas.Name(mapIndex), imageNameStyle);
             int players = manager.IsHost ? manager.ConnectedClientsIds.Count : Mathf.Max(1, confirmedPlayers);
-            GUI.Label(new Rect(x, y + 65, width - 38, 28), $"玩家  {players}/{capacity}", captionStyle);
+            string connection = manager.IsHost || activeConnectionLabel.Length == 0 ? "" : "　·　" + activeConnectionLabel;
+            GUI.Label(new Rect(x, y + 65, width - 38, 28), $"玩家  {players}/{capacity}{connection}", captionStyle);
             if (GUI.Button(new Rect(x, y + 102, width - 38, 46), $"房间码  {roomCode}   复制", quietStyle))
             {
                 GUIUtility.systemCopyBuffer = roomCode;
@@ -542,9 +561,29 @@ namespace SaltLine
                 case 2: DrawButtonSettings(); break;
                 case 3: DrawGyroSettings(); break;
                 case 4: DrawAudioSettings(); break;
+                case 5: DrawConnectionSettings(); break;
                 default: DrawGraphicsSettings(); break;
             }
             GUILayout.EndArea();
+        }
+
+        void DrawConnectionSettings()
+        {
+            var saved = SavedConnectionMode;
+            GUILayout.Label("加入房间的连接方式（下次入房生效）", captionStyle);
+            GUILayout.Space(8);
+            for (int i = 0; i < ConnectionLabels.Length; i++)
+            {
+                var option = (ConnectionMode)i;
+                if (SettingsOption(ConnectionLabels[i], option == saved) && option != saved)
+                {
+                    PlayerPrefs.SetInt(ConnectionModeKey, i);
+                    PlayerPrefs.Save();
+                    saved = option;
+                }
+                GUILayout.Label(ConnectionDescriptions[i], captionStyle);
+                GUILayout.Space(8);
+            }
         }
     }
 }
