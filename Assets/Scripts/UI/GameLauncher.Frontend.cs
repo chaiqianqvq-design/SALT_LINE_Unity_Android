@@ -23,7 +23,11 @@ namespace SaltLine
 
         IEnumerator CaptureMapPreviews()
         {
-            if (menuCamera == null) yield break;
+            if (menuCamera == null)
+            {
+                WorldFactory.Instance.Build(mapIndex);
+                yield break;
+            }
             mapPreviews = new Texture2D[Arenas.Count];
             RenderTexture originalTarget = menuCamera.targetTexture;
             var target = new RenderTexture(640, 360, 24) { name = "Lobby Map Capture" };
@@ -31,6 +35,8 @@ namespace SaltLine
             {
                 for (int i = 0; i < Arenas.Count; i++)
                 {
+                    SetLoadingStage(10 + 75 * i / Arenas.Count,$"正在生成地图预览 {i + 1}/{Arenas.Count}");
+                    yield return new WaitForEndOfFrame();
                     WorldFactory.Instance.Build(i);
                     UpdateMenuCamera();
                     menuCamera.targetTexture = target;
@@ -54,6 +60,8 @@ namespace SaltLine
                 if (menuCamera != null) menuCamera.targetTexture = originalTarget;
                 Destroy(target);
             }
+            SetLoadingStage(90,"正在准备大厅地图");
+            yield return new WaitForEndOfFrame();
             WorldFactory.Instance.Build(mapIndex);
             UpdateMenuCamera();
         }
@@ -455,13 +463,16 @@ namespace SaltLine
                 GUI.DrawTexture(new Rect(0, 0, w, h), imageShade);
             Fill(new Rect(26, h - 180, 3, 86), Accent);
             GUI.Label(new Rect(46, h - 186, w - 92, 62), Arenas.Name(mapIndex), titleStyle);
-            string stage = reconnecting ? "正在重连" : busy ? loadingStage : "等待房主";
-            GUI.Label(new Rect(48, h - 111, w - 96, 36), stage, sectionStyle);
-            var track = new Rect(46, h - 43, w - 92, 3);
+            bool awaitingPlayer = !busy && !reconnecting;
+            string stage = awaitingPlayer ? "已进入房间，正在同步玩家" :
+                reconnecting ? "重连 · " + loadingStage : loadingStage;
+            int percent = awaitingPlayer ? 95 : loadingPercent;
+            float actionsWidth = reconnecting ? 112 : 0;
+            GUI.Label(new Rect(48, h - 111, w - 96 - actionsWidth, 36), stage, sectionStyle);
+            var track = new Rect(46, h - 57, w - 160, 10);
             Fill(track, Edge);
-            float segment = track.width * .16f;
-            float position = Mathf.Repeat(Time.unscaledTime * .55f, 1f) * (track.width - segment);
-            Fill(new Rect(track.x + position, track.y, segment, 3), Accent);
+            Fill(new Rect(track.x, track.y, track.width * percent / 100f, track.height), Accent);
+            GUI.Label(new Rect(track.xMax + 12, h - 68, 56, 30), percent + "%", rightValueStyle);
             if (reconnecting && GUI.Button(new Rect(w - 142, h - 111, 96, 43), "返回", quietStyle)) LeaveGame();
         }
 
