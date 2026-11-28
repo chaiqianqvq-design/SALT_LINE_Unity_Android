@@ -1,4 +1,4 @@
-/** SALT LINE lobby-only coordinator. No movement, damage, world state, game ticks or gameplay relaying. */
+/** SALT LINE room coordinator and optional UDP relay. The room host runs the game. */
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {activePunchPort, disablePunch, enablePunch, punchReply, startPunchServer} from './punch.mjs';
@@ -64,14 +64,15 @@ export function createCoordinator({
   host=process.env.SALTLINE_BIND||'0.0.0.0',
   loopbackProxy=process.env.SALTLINE_LOOPBACK_PROXY==='1',
   basePath=process.env.SALTLINE_BASE_PATH||'',
-  punchPort=process.env.SALTLINE_PUNCH_PORT ? Number(process.env.SALTLINE_PUNCH_PORT) : null
+  punchPort=process.env.SALTLINE_PUNCH_PORT ? Number(process.env.SALTLINE_PUNCH_PORT) : null,
+  relayEnabled=process.env.SALTLINE_UDP_RELAY==='1'
 }={})
 {
   if(basePath!=='' && basePath!=='/gameapi')throw new Error('Invalid lobby base path');
   if(punchPort!==null && (!Number.isInteger(punchPort)||punchPort<0||punchPort>65535))
     throw new Error('Invalid UDP rendezvous port');
   const rooms=new Map(), ipActions=new Map(), tickets=new Map();
-  const punch=punchPort===null ? null : startPunchServer(punchPort,tickets);
+  const punch=punchPort===null ? null : startPunchServer(punchPort,tickets,relayEnabled);
   const server=createServer(async(req,res)=>{
     let url;
     try{url=new URL(req.url,'http://localhost');}catch{return routeError(res,400,'bad URL');}
@@ -93,7 +94,10 @@ export function createCoordinator({
     if(req.method==='GET'&&path==='/healthz')
     {
       const result={ok:true,service:'lobby-only',rooms:rooms.size};
-      if(punch)result.punchPort=activePunchPort(punch);
+      if(punch) {
+        result.punchPort=activePunchPort(punch);
+        if(relayEnabled && result.punchPort)result.relayAvailable=true;
+      }
       return json(res,200,result);
     }
     let ip=normalizeIp(req.socket.remoteAddress);
@@ -137,7 +141,10 @@ export function createCoordinator({
       const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now(),confirmed:true};
       const r={code:id,capacity:b.capacity,map:b.map,hostId:hostMember.id,hostSeen:Date.now(),
         endpointIp:ip,port:b.port,protocol:protocolVersion(b.protocol),probePort:0,listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
-      if(punch && r.protocol===7)enablePunch(tickets,r,hostMember);
+      if(punch && r.protocol===7) {
+        r.relayAvailable=relayEnabled && b.relayCapable===true;
+        enablePunch(tickets,r,hostMember);
+      }
       rooms.set(id,r);
       return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port,...punchReply(hostMember,punch)});
     }

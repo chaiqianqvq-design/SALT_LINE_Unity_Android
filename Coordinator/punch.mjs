@@ -5,8 +5,11 @@ const ipv4 = address => Buffer.from(address.split('.').map(Number));
 const sign = (key, data) => createHmac('sha256', key).update(data).digest().subarray(0, 16);
 const ticketId = ticket => createHash('sha256').update(ticket).digest().subarray(0, 16);
 const fresh = (member, now) => member.punchEndpoint && now - member.punchSeen < 9000;
+const peerId = key => createHash('sha256').update(key).digest('hex').slice(0, 16);
+const relayFlag = 0x40, hostFlag = 0x80, overhead = 29, maxPayload = 1500;
+const relayBurst = 512 * 1024;
 
-export function startPunchServer(port, tickets) {
+export function startPunchServer(port, tickets, relayEnabled = false) {
   const socket = createSocket('udp4');
   const secret = randomBytes(32);
   const cookie = (ticket, client) => sign(secret, Buffer.concat([ticket, Buffer.from(client.address + ':' + client.port)]));
@@ -27,7 +30,39 @@ export function startPunchServer(port, tickets) {
     for (let i = 0; i < key.length; i++) body[23 + i] = key[i] ^ mask[i];
     send(recipient, body);
   }
+  function forward(packet, client) {
+    const kind = packet[0] & ~(relayFlag | hostFlag);
+    if (kind < 1 || kind > 3 || (kind === 3 ? packet.length <= overhead : packet.length !== overhead))
+      return;
+    const entry = tickets.get('relay:' + packet.toString('hex', 1, 9));
+    if (!entry) return;
+    const {room, member: guest} = entry;
+    const now = Date.now();
+    const host = room.members.get(room.hostId);
+    if (!host || now - room.hostSeen >= 20000 || now - guest.seen > 45000 ||
+        !fresh(host, now) || !fresh(guest, now)) return;
+    const fromHost = (packet[0] & hostFlag) !== 0;
+    const sender = fromHost ? host : guest;
+    if (client.address !== sender.punchEndpoint.address || client.port !== sender.punchEndpoint.port) return;
+    const tagAt = packet.length - 16;
+    if (!timingSafeEqual(sign(guest.punchKey, packet.subarray(0, tagAt)), packet.subarray(tagAt))) return;
+    if (fromHost && !guest.relayRequested) return;
+    const credit = Math.min(relayBurst, (sender.relayCredit ?? relayBurst) +
+      Math.max(0, now - (sender.relayCreditAt ?? now)) * relayBurst / 1000);
+    if (credit < packet.length) return;
+    sender.relayCredit = credit - packet.length;
+    sender.relayCreditAt = now;
+    if (!fromHost && kind === 1) guest.relayRequested = true;
+    if (!guest.relayRequested) return;
+    const destination = (fromHost ? guest : host).punchEndpoint;
+    socket.send(packet, destination.port, destination.address, () => {});
+  }
   socket.on('message', (packet, client) => {
+    if (relayEnabled && packet.length >= overhead && packet.length <= overhead + maxPayload &&
+        (packet[0] & relayFlag) !== 0 && packet[0] !== 0x52) {
+      forward(packet, client);
+      return;
+    }
     if ((packet.length !== 17 && packet.length !== 49) || packet[0] !== 0x52) return;
     const id = packet.subarray(1, 17);
     const proof = cookie(id, client);
@@ -63,6 +98,7 @@ export function startPunchServer(port, tickets) {
 
 export function disablePunch(tickets, member) {
   if (member.punchId) tickets.delete(member.punchId);
+  if (member.relayId) tickets.delete(member.relayId);
 }
 
 export function enablePunch(tickets, room, member) {
@@ -71,8 +107,17 @@ export function enablePunch(tickets, room, member) {
   member.punchId = ticketId(member.punchTicket).toString('hex');
   member.punchEndpoint = null;
   member.punchSeen = 0;
-  if (member.id !== room.hostId) member.punchKey = randomBytes(16);
-  tickets.set(member.punchId, {room, member});
+  member.punchRelayAvailable = room.relayAvailable === true;
+  const entry = {room, member};
+  if (member.id !== room.hostId) {
+    member.punchKey = randomBytes(16);
+    if (room.relayAvailable) {
+      member.relayRequested = false;
+      member.relayId = 'relay:' + peerId(member.punchKey);
+      tickets.set(member.relayId, entry);
+    }
+  }
+  tickets.set(member.punchId, entry);
 }
 
 export function activePunchPort(socket) {
@@ -83,6 +128,6 @@ export function activePunchPort(socket) {
 export function punchReply(member, socket) {
   const punchPort = activePunchPort(socket);
   return member.punchTicket && punchPort
-    ? {punchTicket: member.punchTicket.toString('hex'), punchPort}
+    ? {punchTicket: member.punchTicket.toString('hex'), punchPort, relayAvailable: member.punchRelayAvailable}
     : {};
 }

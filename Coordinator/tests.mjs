@@ -1,8 +1,99 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {createHmac} from 'node:crypto';
+import {createHash, createHmac} from 'node:crypto';
+import {createSocket} from 'node:dgram';
 import {createCoordinator} from './server.mjs';
+
+test('optional UDP relay forwards only authenticated packets between current room peers', {timeout:5000}, async t => {
+ const server=createCoordinator({port:0,host:'127.0.0.1',punchPort:0,relayEnabled:true});
+ t.after(()=>server.close());
+ await Promise.all([once(server,'listening'),once(server.punch,'listening')]);
+ const port=server.punch.address().port;
+ const base='http://127.0.0.1:'+server.address().port+'/v1/rooms';
+ const post=async(path,body)=>(await fetch(base+path,{
+  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)
+ })).json();
+ const create=relayCapable=>post('',{map:'tidal',name:'Host',capacity:4,port:7777,protocol:7,relayCapable});
+ const join=room=>post('/'+room.code+'/join',{name:'Guest',protocol:7});
+ const legacy=await create(false);
+ assert.equal((await join(legacy)).relayAvailable,false);
+ const room=await create(true);
+ const guest=await join(room);
+ assert.equal(guest.relayAvailable,true);
+ assert.equal(guest.punchPort,port);
+
+ const sign=(key,body)=>createHmac('sha256',key).update(body).digest().subarray(0,16);
+ async function udp() {
+  const socket=createSocket('udp4');
+  t.after(()=>socket.close());
+  socket.bind(0,'127.0.0.1');
+  await once(socket,'listening');
+  return socket;
+ }
+ function read(socket,match,ms=400) {
+  return new Promise(resolve=>{
+   const timer=setTimeout(()=>done(null),ms);
+   function received(packet) {if(match(packet))done(packet);}
+   function done(packet) {
+    clearTimeout(timer);
+    socket.off('message',received);
+    resolve(packet);
+   }
+   socket.on('message',received);
+  });
+ }
+ const send=(socket,packet)=>socket.send(packet,port,'127.0.0.1');
+ async function register(socket,reply) {
+  const key=Buffer.from(reply.punchTicket,'hex');
+  const id=createHash('sha256').update(key).digest().subarray(0,16);
+  const challenge=read(socket,p=>p.length===17 && p[0]===0x43);
+  send(socket,Buffer.concat([Buffer.from('R'),id]));
+  const cookie=await challenge;
+  assert.ok(cookie);
+  const body=Buffer.concat([Buffer.from('R'),id,cookie.subarray(1)]);
+  const result=read(socket,p=>p[0]===0x57);
+  send(socket,Buffer.concat([body,sign(key,body)]));
+  assert.ok(await result);
+  return key;
+ }
+
+ const [hostSocket,guestSocket,foreignSocket]=await Promise.all([udp(),udp(),udp()]);
+ await register(hostSocket,room);
+ const introduction=read(guestSocket,p=>p.length===55 && p[0]===0x49);
+ const key=await register(guestSocket,guest);
+ const packet=await introduction;
+ assert.ok(packet);
+ const mask=sign(key,packet.subarray(0,23));
+ const peerKey=packet.subarray(23,39).map((byte,i)=>byte^mask[i]);
+ const id=createHash('sha256').update(peerKey).digest().subarray(0,8);
+ function frame(kind,sequence,payload='') {
+  const header=Buffer.alloc(13);
+  header[0]=kind;
+  id.copy(header,1);
+  header.writeUInt32LE(sequence,9);
+  const body=Buffer.concat([header,Buffer.from(payload)]);
+  return Buffer.concat([body,sign(peerKey,body)]);
+ }
+ async function exchange(from,to,packet,accepted=true) {
+  const result=read(to,p=>p.equals(packet),accepted?400:100);
+  send(from,packet);
+  assert.deepEqual(await result,accepted?packet:null);
+ }
+ await exchange(hostSocket,guestSocket,frame(0xc3,1,'early'),false);
+ await exchange(foreignSocket,hostSocket,frame(0x41,1),false);
+ const forged=frame(0x41,1);
+ forged[forged.length-1]^=1;
+ await exchange(guestSocket,hostSocket,forged,false);
+ await exchange(guestSocket,hostSocket,frame(0x41,1));
+ await exchange(hostSocket,guestSocket,frame(0xc2,1));
+ await exchange(guestSocket,hostSocket,frame(0x43,2,'guest input'));
+ await exchange(hostSocket,guestSocket,frame(0xc3,2,'host snapshot'));
+ const resumed=await post('/'+room.code+'/resume',{token:guest.token});
+ assert.equal(resumed.relayAvailable,true);
+ assert.notEqual(resumed.punchTicket,guest.punchTicket);
+ await exchange(guestSocket,hostSocket,frame(0x43,3,'old connection'),false);
+});
 
 test('lobby-only: create, list, join, capacity, start, resume, auth, leave',async()=>{
  const s=createCoordinator({port:0,host:'127.0.0.1'});
