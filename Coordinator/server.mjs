@@ -1,5 +1,6 @@
 /** SALT LINE lobby-only coordinator. No movement, damage, world state, game ticks or gameplay relaying. */
 import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
 import {activePunchPort, disablePunch, enablePunch, punchReply, startPunchServer} from './punch.mjs';
 import {isIP} from 'node:net';
 import {createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'node:crypto';
@@ -76,6 +77,19 @@ export function createCoordinator({
     try{url=new URL(req.url,'http://localhost');}catch{return routeError(res,400,'bad URL');}
     if(!url.pathname.startsWith(basePath+'/'))return routeError(res,404,'not found');
     const path=url.pathname.slice(basePath.length);
+    if(req.method==='GET' && path==='/client-config.json')
+    {
+      try
+      {
+        const config=JSON.parse(await readFile(new URL('./client-config.json',import.meta.url),'utf8'));
+        const {schema,udpHandshakeSeconds,transportTimeoutSeconds}=config;
+        if(schema===1 && Number.isInteger(udpHandshakeSeconds) && udpHandshakeSeconds>=4 && udpHandshakeSeconds<=16 &&
+          Number.isInteger(transportTimeoutSeconds) && transportTimeoutSeconds>=4 && transportTimeoutSeconds<=12)
+          return json(res,200,{schema,udpHandshakeSeconds,transportTimeoutSeconds});
+      }
+      catch {}
+      return routeError(res,503,'client configuration unavailable');
+    }
     if(req.method==='GET'&&path==='/healthz')
     {
       const result={ok:true,service:'lobby-only',rooms:rooms.size};
