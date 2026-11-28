@@ -13,8 +13,10 @@ namespace SaltLine
     {
         const int TagSize = 16, HeaderSize = 13, MaxPayload = 1500;
         const byte Challenge = 0x43, Introduction = 0x49, Registration = 0x52, Waiting = 0x57;
-        const byte Probe = 1, Response = 2, Data = 3, HostFlag = 128;
+        const byte Probe = 1, Response = 2, Data = 3, RelayFlag = 64, HostFlag = 128;
         readonly bool host;
+        readonly bool allowRelay;
+        readonly bool relayOnly;
         readonly int gamePort;
         readonly IPEndPoint server;
         readonly Socket outer;
@@ -46,7 +48,7 @@ namespace SaltLine
             public readonly HMACSHA256 Key;
             public IPEndPoint Endpoint;
             public Socket Local;
-            public bool Reached;
+            public bool Reached, Relay;
             public double Expires, ProbeUntil, ProbeAt;
             public uint LastSent, LastReceived;
             ulong received;
@@ -102,9 +104,11 @@ namespace SaltLine
         public bool PeerIntroduced => peers.Count != 0;
         public ushort LocalPort => (ushort)((IPEndPoint)local.LocalEndPoint).Port;
 
-        UdpPunch(IPEndPoint server, byte[] ticket, bool host, int gamePort)
+        UdpPunch(IPEndPoint server, byte[] ticket, bool host, int gamePort, bool allowRelay)
         {
             this.host = host;
+            this.allowRelay = allowRelay;
+            relayOnly = !host && allowRelay;
             this.gamePort = gamePort;
             this.server = server;
             outer = Bind(IPAddress.Any);
@@ -140,7 +144,7 @@ namespace SaltLine
             }
         }
 
-        public static UdpPunch Start(string address, int port, string ticket, bool host, int gamePort)
+        public static UdpPunch Start(string address, int port, string ticket, bool host, int gamePort, bool allowRelay)
         {
             if (port < 1 || port > ushort.MaxValue || ticket == null || ticket.Length != 32 ||
                 !IPAddress.TryParse(address, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
@@ -150,14 +154,14 @@ namespace SaltLine
                 if (!byte.TryParse(ticket.Substring(i * 2, 2), System.Globalization.NumberStyles.HexNumber,
                     System.Globalization.CultureInfo.InvariantCulture, out key[i]))
                     return null;
-            try { return new UdpPunch(new IPEndPoint(ip, port), key, host, gamePort); }
+            try { return new UdpPunch(new IPEndPoint(ip, port), key, host, gamePort, allowRelay); }
             catch (SocketException) { return null; }
         }
 
         public void Tick(double now)
         {
             if (disposed) return;
-            if ((host || !Ready) && now >= registerAt)
+            if ((host || !Ready || relayOnly) && now >= registerAt)
             {
                 try
                 {
@@ -169,7 +173,7 @@ namespace SaltLine
                     }
                 }
                 catch (SocketException error) { registrationSendError = error.SocketErrorCode; }
-                registerAt = now + (host ? 2 : 0.6);
+                registerAt = now + (host || Ready ? 2 : 0.6);
             }
 
             for (int i = 0; i < 128; i++)
@@ -188,12 +192,16 @@ namespace SaltLine
                 if (endpoint.Equals(server))
                 {
                     receivedCoordinatorPacket = true;
-                    ReadIntroduction(size, now);
+                    if (size >= HeaderSize + TagSize && (receive[0] & RelayFlag) != 0 &&
+                        receive[0] != Introduction && receive[0] != Waiting)
+                        ReadPeer(size, endpoint, now, true);
+                    else
+                        ReadIntroduction(size, now);
                 }
                 else
                 {
                     receivedOtherPacket = true;
-                    ReadPeer(size, endpoint, now);
+                    ReadPeer(size, endpoint, now, false);
                 }
             }
 
@@ -267,26 +275,32 @@ namespace SaltLine
                 }
                 peer = proposed;
                 peer.Endpoint = endpoint;
+                peer.Relay = relayOnly;
                 peer.Expires = now + 25;
                 peers.Add(id, peer);
             }
             peer.ProbeUntil = now + 6;
         }
 
-        void ReadPeer(int size, IPEndPoint endpoint, double now)
+        void ReadPeer(int size, IPEndPoint endpoint, double now, bool fromRelay)
         {
             if (size < HeaderSize + TagSize || size > transmit.Length) return;
             byte incoming = receive[0];
             if (((incoming & HostFlag) != 0) == host) return;
-            byte kind = (byte)(incoming & ~HostFlag);
+            if (((incoming & RelayFlag) != 0) != fromRelay ||
+                (fromRelay && !allowRelay) || (!host && fromRelay != relayOnly))
+                return;
+            byte kind = (byte)(incoming & ~(HostFlag | RelayFlag));
             int length = size - HeaderSize - TagSize;
             if ((kind == Data && length == 0) ||
                 ((kind == Probe || kind == Response) && length != 0) ||
                 (kind != Data && kind != Probe && kind != Response)) return;
             if (!peers.TryGetValue(BinaryPrimitives.ReadUInt64LittleEndian(new ReadOnlySpan<byte>(receive, 1, 8)), out var peer) ||
+                (peer.Reached && peer.Relay != fromRelay) ||
                 !Authentic(peer.Key, receive, size) || !peer.Accept(BinaryPrimitives.ReadUInt32LittleEndian(new ReadOnlySpan<byte>(receive, 9, 4)))) return;
 
             peer.Endpoint = endpoint;
+            peer.Relay = fromRelay;
             peer.Reached = true;
             peer.Expires = now + 60;
             if (kind == Probe)
@@ -349,14 +363,14 @@ namespace SaltLine
 
         void SendPeer(Peer peer, byte kind, int size)
         {
-            transmit[0] = host ? (byte)(kind | HostFlag) : kind;
+            transmit[0] = (byte)(kind | (host ? HostFlag : 0) | (peer.Relay ? RelayFlag : 0));
             Buffer.BlockCopy(peer.Id, 0, transmit, 1, peer.Id.Length);
             BinaryPrimitives.WriteUInt32LittleEndian(new Span<byte>(transmit, 9, 4), ++peer.LastSent);
             int length = HeaderSize + size;
             if (!peer.Key.TryComputeHash(new ReadOnlySpan<byte>(transmit, 0, length), digest, out _))
                 return;
             Buffer.BlockCopy(digest, 0, transmit, length, TagSize);
-            Send(outer, transmit, length + TagSize, peer.Endpoint);
+            Send(outer, transmit, length + TagSize, peer.Relay ? server : peer.Endpoint);
         }
 
         static int Receive(Socket socket, byte[] data, ref EndPoint endpoint)

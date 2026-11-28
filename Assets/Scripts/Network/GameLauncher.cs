@@ -12,7 +12,7 @@ namespace SaltLine
 {
     [Serializable] public class RoomReply
     {
-        public bool ok;
+        public bool ok,relayAvailable;
         public string error,code,token,map,hostIp,phase,challenge,punchTicket;
         public int port,capacity,players,punchPort;
     }
@@ -25,12 +25,12 @@ namespace SaltLine
     }
     [Serializable] public class RoomPlayer { public string name; public bool host; }
     [Serializable] public class RoomList {public bool ok;public RoomRecord[] rooms;}
-    [Serializable] public class RoomRequest { public string name,map;public int capacity,port,protocol;public bool listed=true,confirmRoster=true; }
+    [Serializable] public class RoomRequest { public string name,map;public int capacity,port,protocol;public bool listed=true,confirmRoster=true,relayCapable=true; }
     [Serializable] public class TokenRequest {public string name,token;public int protocol;}
     [Serializable] public class ApproveMemberRequest {public string token,member;}
     [Serializable] public class HostHeartbeat {public string token;public string[] connected;public int probePort;}
 
-    // Service only manages room discovery/session tokens. Gameplay always runs on the host's Android/PC client.
+    // Gameplay always runs on the room host, including when packets are relayed.
     public sealed partial class GameLauncher : MonoBehaviour
     {
         public const int NetworkProtocol=7;
@@ -40,6 +40,10 @@ namespace SaltLine
         private const string CoordinatorUrl="https://"+CoordinatorIp+"/gameapi";
         public ushort GamePort=7777;
         const string PlayerNameKey="lobbyPlayerNameV2";
+        const string ConnectionModeKey="lobbyConnectionMode";
+        enum ConnectionMode { AutomaticDirect, HolePunch, HostPort, Relay }
+        ConnectionMode joinMode;
+        string activeConnectionLabel="";
         private string nameText="",codeText="";
         private string PlayerName => string.IsNullOrWhiteSpace(nameText)?"玩家":nameText.Trim();
         private string status="";
@@ -101,7 +105,7 @@ namespace SaltLine
         private Volume highGrade;
         private float frameSampleSeconds;
         private int frameSampleCount, measuredFps;
-        private static readonly string[] SettingsTabs={"画面","视角","按键","陀螺仪","声音"};
+        private static readonly string[] SettingsTabs={"画面","视角","按键","陀螺仪","声音","联机"};
         private static readonly string[] PressModes={"点击","长按","混合"};
         private static readonly string[] GyroModes={"关闭","开镜时","始终开启"};
         private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
@@ -235,10 +239,11 @@ namespace SaltLine
             shouldReconnect=false;
         }
 
-        void StartPunch(RoomReply room,bool host)
+        void StartPunch(RoomReply room,bool host,bool relay=false)
         {
             StopPunch();
-            punch=UdpPunch.Start(CoordinatorIp,room.punchPort,room.punchTicket,host,GamePort);
+            punch=UdpPunch.Start(CoordinatorIp,room.punchPort,room.punchTicket,host,GamePort,
+                host?room.relayAvailable:relay);
         }
 
         void StopPunch()
@@ -250,15 +255,35 @@ namespace SaltLine
         IEnumerator ConnectToHost(RoomReply room,float until)
         {
             directFailure="无法连接房主，请重试";
+            activeConnectionLabel="";
             var config=clientConfig;
-            StartPunch(room,false);
+            bool relay=joinMode==ConnectionMode.Relay;
+            if(relay && !room.relayAvailable)
+            {
+                directFailure="此房间未启用服务器中继，请在联机设置中选择直连";
+                yield break;
+            }
+            if(joinMode!=ConnectionMode.HostPort)
+                yield return ConnectViaPunch(room,until,config,relay);
+            if(manager.IsConnectedClient || joinMode==ConnectionMode.HolePunch || relay)yield break;
+            if(Time.realtimeSinceStartup>=until)yield break;
+
+            SetLoadingStage(85,"正在尝试房主端口");
+            if(joinMode==ConnectionMode.HostPort)directFailure="房主端口无法连接";
+            yield return TryTransport(hostAddress,roomPort,until,config.transportTimeoutSeconds);
+            if(manager.IsConnectedClient)activeConnectionLabel="房主端口";
+        }
+
+        IEnumerator ConnectViaPunch(RoomReply room,float until,ClientConfig config,bool relay)
+        {
+            StartPunch(room,false,relay);
             if(punch!=null)
             {
                 SetLoadingStage(40,"正在联系 UDP 协调服务");
                 float deadline=Mathf.Min(until,Time.realtimeSinceStartup+config.udpHandshakeSeconds);
                 while(!punch.Ready && Time.realtimeSinceStartup<deadline)
                 {
-                    if(punch.PeerIntroduced)SetLoadingStage(70,"已取得房主地址，正在验证直连");
+                    if(punch.PeerIntroduced)SetLoadingStage(70,relay?"正在验证中继通道":"已取得房主地址，正在验证直连");
                     else if(punch.CoordinatorReached)SetLoadingStage(55,"协调服务已响应，正在等房主地址");
                     else if(punch.RegistrationSent)SetLoadingStage(50,"已发出 UDP 注册，正在等确认");
                     else if(punch.ChallengeReceived)SetLoadingStage(45,"已收到 UDP 挑战，正在发送注册");
@@ -266,24 +291,22 @@ namespace SaltLine
                 }
                 if(punch.Ready && Time.realtimeSinceStartup<until)
                 {
-                    SetLoadingStage(85,"UDP 直连已验证，正在加入对局");
+                    SetLoadingStage(85,relay?"中继通道已验证，正在加入对局":"UDP 直连已验证，正在加入对局");
+                    directFailure=relay?"中继已连通，但房主未完成对局连接":"已建立直连，但未能完成房间连接";
                     yield return TryTransport("127.0.0.1",punch.LocalPort,until,config.transportTimeoutSeconds);
-                    if(manager.IsConnectedClient)yield break;
-                    directFailure="已建立直连，但未能完成房间连接";
+                    if(manager.IsConnectedClient)
+                    {
+                        activeConnectionLabel=relay?"服务器中继":"UDP 打洞";
+                        yield break;
+                    }
                 }
                 else if(!punch.CoordinatorReached)directFailure=punch.RegistrationFailure;
                 else if(!punch.PeerIntroduced)directFailure="未收到房主的 UDP 直连地址";
-                else directFailure="双方网络未打通 UDP 直连";
+                else directFailure=relay?"未能通过中继收到房主应答":"双方网络未打通 UDP 直连";
                 StopPunch();
             }
-            else if(room.punchPort==0)directFailure="无法连接房主，服务器未启用 UDP 打洞";
-
-            // Preserve public and port-forwarded rooms when hole punching is unavailable.
-            if(Time.realtimeSinceStartup<until)
-            {
-                SetLoadingStage(85,"正在尝试房主端口");
-                yield return TryTransport(hostAddress,roomPort,until,config.transportTimeoutSeconds);
-            }
+            else directFailure=relay?"无法启动中继连接":room.punchPort==0
+                ?"服务器未启用 UDP 打洞":"无法启动 UDP 打洞";
         }
 
         IEnumerator TryTransport(string address,ushort port,float until,int timeoutSeconds)
@@ -399,6 +422,7 @@ namespace SaltLine
                 codeEntry=false;
                 return;
             }
+            joinMode=SavedConnectionMode;
             busy=true;Practice=false;
             SetLoadingStage(0,"正在验证房间和版本");
             StartCoroutine(JoinRoutine(code));
@@ -542,7 +566,7 @@ namespace SaltLine
                 StartCoroutine(Post($"/v1/rooms/{roomCode}/leave",new TokenRequest{token=roomToken},_=>{}));
             MobileInput.Deactivate();
             if(manager.IsListening&&!manager.ShutdownInProgress)manager.Shutdown();
-            roomCode="";roomToken="";Practice=false;showPause=false;busy=false;
+            roomCode="";roomToken="";activeConnectionLabel="";Practice=false;showPause=false;busy=false;
             status="已离开对局";
         }
         void OnApplicationFocus(bool focused)
@@ -805,7 +829,8 @@ namespace SaltLine
 
             var weapon=Weapons.Get(state.weapon);
             if(gamePing>0)
-                GUI.Label(new Rect(w-167,65,145,25),$"直连 {Mathf.RoundToInt(gamePing)} ms",rightValueStyle);
+                GUI.Label(new Rect(w-167,65,145,25),
+                    $"{(joinMode==ConnectionMode.Relay?"中继":"直连")} {Mathf.RoundToInt(gamePing)} ms",rightValueStyle);
 
             float left=w-padding-179f;
             float ammoY=h-panelHeight-14f;
