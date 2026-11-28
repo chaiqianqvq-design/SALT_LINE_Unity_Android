@@ -276,7 +276,8 @@ public static class SaltLineSetup
             string[] keys={"_NORMALMAP","_METALLICSPECGLOSSMAP","_OCCLUSIONMAP","_PARALLAXMAP"};
             for(int i=0;i<maps.Length;i++)
             {
-                var texture=AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/Textures/"+style+"-"+maps[i]+".png");
+                string mapStyle=style=="rust" && (i==0 || i==2)?"steel":style;
+                var texture=AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/Textures/"+mapStyle+"-"+maps[i]+".png");
                 // Warning markings are coated paint, even when the substrate is steel.
                 if(style=="hazard" && i==1)texture=null;
                 mat.SetTexture(slots[i],texture);
@@ -462,12 +463,12 @@ public static class SaltLineSetup
         if(!profile.TryGet<Tonemapping>(out var tone))tone=profile.Add<Tonemapping>(true);
         tone.mode.Override(TonemappingMode.ACES);
         if(!profile.TryGet<Bloom>(out var bloom))bloom=profile.Add<Bloom>(true);
-        bloom.intensity.Override(high?.24f:.10f);
+        bloom.intensity.Override(high?.16f:.10f);
         bloom.threshold.Override(high?1.28f:1.55f);
         bloom.scatter.Override(.52f);
         if(!profile.TryGet<ColorAdjustments>(out var cc))cc=profile.Add<ColorAdjustments>(true);
         cc.postExposure.Override(high?.26f:.16f);
-        cc.contrast.Override(high?11f:5f);
+        cc.contrast.Override(high?7f:4f);
         cc.saturation.Override(high?12f:6f);
         if(!profile.TryGet<Vignette>(out var vignette))vignette=profile.Add<Vignette>(true);
         vignette.intensity.Override(high?.06f:.03f);
