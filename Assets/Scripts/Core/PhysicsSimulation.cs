@@ -45,7 +45,7 @@ namespace SaltLine
         public bool grounded, crouch, connected;
         public byte hp, weapon, primary;
         public ushort kills, deaths;
-        AmmoState primaryAmmo, pistol;
+                internal AmmoState primaryAmmo, pistol;
         public int reloadUntil, equipUntil, nextAttack, respawnAt, tick, ack;
         public void NetworkSerialize<T>(BufferSerializer<T> s) where T : IReaderWriter
         {
