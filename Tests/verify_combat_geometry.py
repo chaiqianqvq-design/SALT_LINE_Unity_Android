@@ -29,10 +29,23 @@ def load(name):
  return doc,access,world
 
 for name,rear,front,scale,relief in [
- ('ak47-vulcan',(0,.097,.235),(0,.099,.620),.78,.14),
- ('m4a1-printstream',(0,.192,.029),(0,.186,.452),.78,.12),
- ('deagle-printstream',(.001,.104,-.020),(.001,.112,.215),.82,.27)]:
+ ('ak47-vulcan',(0,.1125,.235),(0,.114,.620),.78,.14),
+ ('m4a1-printstream',(0,.205,.029),(0,.197,.452),.78,.12),
+ ('deagle-printstream',(.001,.115,-.020),(.001,.1145,.215),.82,.27)]:
  d,a,w=load(name);skin=d['skins'][0]
+ # Ray/triangle check across every material primitive: the aim line must clear actual receiver metal.
+ r0,f0=np.array(rear),np.array(front);axis=f0-r0;distance=np.linalg.norm(axis);axis/=distance
+ origin=r0-axis*.035/scale
+ for primitive in d['meshes'][0]['primitives']:
+  vertices=a(primitive['attributes']['POSITION'])
+  tri=vertices[a(primitive['indices']).astype(int).ravel().reshape(-1,3)]
+  e1,e2=tri[:,1]-tri[:,0],tri[:,2]-tri[:,0];h=np.cross(axis,e2)
+  det=np.einsum('ij,ij->i',e1,h);valid=abs(det)>1e-9
+  inv=np.zeros_like(det);inv[valid]=1/det[valid];delta=origin-tri[:,0]
+  u=inv*np.einsum('ij,ij->i',delta,h);q=np.cross(delta,e1)
+  v=inv*(q@axis);t=inv*np.einsum('ij,ij->i',e2,q)
+  blocked=valid&(u>=0)&(v>=0)&(u+v<=1)&(t>0)&(t<distance+.035/scale)
+  assert not blocked.any(),(name,'receiver blocks sight line',t[blocked].min())
  index=next(i for i,j in enumerate(skin['joints']) if d['nodes'][j]['name']=='weapon_offset')
  bind=a(skin['inverseBindMatrices'])[index].reshape(4,4).T
  # Runtime applies glTFast X reflection, model Y180, model scale, then holder ADS rotation.
