@@ -20,7 +20,6 @@ namespace SaltLine
         Rect window;
         NetworkFpsActor selected;
         byte options;
-        bool classicTraining;
         string model="",targetName="",targetModel="";
         Vector2 modelScroll;
         string[] localModels=System.Array.Empty<string>();
@@ -49,7 +48,6 @@ namespace SaltLine
             level=reply.level;canAddBot=reply.canAddBot;statsAllowed=reply.netStats;
             if(reply.forceStats&&!statsForced)statsLocal=true;
             statsForced=reply.forceStats;
-            classicTraining=reply.classicTraining;
             if(level<2){selectedTab=0;targetId=null;}
             else if(previous!=2)selectedTab=1;
         }
@@ -124,7 +122,7 @@ namespace SaltLine
         void ClearAccess()
         {
             level=0;canAddBot=false;statsAllowed=false;statsForced=false;selectedTab=0;
-            options=0;classicTraining=false;targetId=null;
+            options=0;targetId=null;
         }
         void Request(bool redeem,bool bot)
         {
@@ -152,7 +150,11 @@ namespace SaltLine
                 }
                 ApplyGrant(reply);lastOk=Time.unscaledTime;
                 if(bot)
-                    accessStatus=game.SpawnAuthorizedTestBot(requestedBot,difficulty)?"AI 已加入测试房":"房间已满或名称格式不对";
+                {
+                    if(selected==null||!selected.DeveloperAdmin.Value){accessStatus="正在同步二级授权 请稍后再试";return;}
+                    accessStatus="正在添加 AI";
+                    selected.AddBot(requestedBot,difficulty);
+                }
                 else if(!redeem)accessStatus="";
             });
         }
@@ -160,7 +162,7 @@ namespace SaltLine
         {
             if(StatsActive)GUI.Box(new Rect(12,12,146,28),"授权延迟  "+Mathf.RoundToInt(latency)+" ms");
             if(level>0&&showFps)GUI.Box(new Rect(12,StatsActive?44:12,112,28),"帧率  "+Mathf.RoundToInt(sampledFps));
-            if(classicTraining&&selected!=null&&selected.DeveloperAuthorized.Value&&
+            if(selected!=null&&selected.DeveloperAuthorized.Value&&
                 (selected.DeveloperFlags.Value&1)!=0)DrawActors();
             if(!Visible)return;
             var previous=GUI.matrix;
@@ -206,12 +208,8 @@ namespace SaltLine
         {
             if(selected==null || !selected.DeveloperAuthorized.Value||connectionDelayed)
             {GUILayout.Label("等待房主同步授权");return;}
-            bool enabled=GUI.enabled;
-            GUI.enabled=enabled&&classicTraining;
             byte before=options;
             Toggle("绘制",1);Toggle("自瞄",2);Toggle("子弹追踪",4);Toggle("自由飞行",8);
-            GUI.enabled=enabled;
-            if(!classicTraining)GUILayout.Label("对战辅助仅限私密测试房");
             if(before!=options)selected.SetDeveloperOptions(options,selected.DeveloperModel.Value.ToString());
             GUILayout.Space(12);
             GUILayout.Label("人物模型");
@@ -304,9 +302,7 @@ namespace SaltLine
         {
             GUILayout.Label("添加 AI");
             if(connectionDelayed){GUILayout.Label("等待服务器恢复授权同步");return;}
-            var manager=Unity.Netcode.NetworkManager.Singleton;
-            if(manager==null||!manager.IsHost){GUILayout.Label("加入他人的房间时 请由房主添加 AI");return;}
-            if(!canAddBot){GUILayout.Label("请用房主身份创建私密房  并确认后台未停用「添加 AI」");return;}
+            if(!canAddBot){GUILayout.Label("后台已停用「添加 AI」");return;}
             var game=GameLauncher.Instance;
             if(game==null)return;
             int count=0;
@@ -317,7 +313,7 @@ namespace SaltLine
             botLevel=GUILayout.Toolbar(botLevel,new[]{"简单","普通","困难"},GUILayout.Height(34));
             var enabled=GUI.enabled;
             GUI.enabled=enabled&&!busy&&!string.IsNullOrWhiteSpace(botName);
-            if(GUILayout.Button("添加到测试房",GUILayout.Height(36)))Request(false,true);
+            if(GUILayout.Button("添加到房间",GUILayout.Height(36)))Request(false,true);
             GUI.enabled=enabled;
         }
     }
