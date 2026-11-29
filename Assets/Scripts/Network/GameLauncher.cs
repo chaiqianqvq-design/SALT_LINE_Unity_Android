@@ -117,7 +117,7 @@ namespace SaltLine
         private Texture2D scopeMask;
         private GUISkin menuSkin;
         private GUIStyle titleStyle, sectionStyle, primaryStyle, selectedStyle, captionStyle;
-        private GUIStyle combatNumber,combatSmall,combatCenter;
+        private GUIStyle combatNumber,combatSmall,combatCenter,combatFeed;
         private readonly List<Texture2D> uiTextures=new List<Texture2D>();
         private Volume highGrade;
         private float frameSampleSeconds;
@@ -160,6 +160,8 @@ namespace SaltLine
             highGrade=GameObject.Find("High_ColorGrading")?.GetComponent<Volume>();
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
+            // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
+            manager.NetworkConfig.ProtocolVersion=9;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
@@ -869,6 +871,23 @@ namespace SaltLine
                 }
             }
 
+            float feedY=96f;
+            foreach(var entry in CombatFeedback.Feed)
+            {
+                float fade=Mathf.Clamp01((entry.Until-Time.unscaledTime)*2f);
+                Color border=entry.Local?Accent:team;
+                var row=new Rect(w-466f,feedY,448f,34f);
+                Fill(row,new Color(.035f,.045f,.06f,.82f*fade));
+                Fill(new Rect(row.xMax-3f,row.y,3f,row.height),new Color(border.r,border.g,border.b,fade));
+                GUI.Label(new Rect(row.x+12,row.y+3,row.width-24,28),entry.Text,combatFeed);
+                feedY+=39f;
+            }
+            if(Time.unscaledTime<CombatFeedback.BannerUntil)
+            {
+                var notice=new Rect((w-250f)*.5f,h*.61f,250f,42f);
+                DrawCombatPanel(notice,Accent);
+                GUI.Label(notice,CombatFeedback.Banner,combatCenter);
+            }
             if(state.hp==0)return;
             if(Time.unscaledTime<local.HitMarkerUntil)
             {
@@ -934,6 +953,7 @@ namespace SaltLine
             if(combatNumber!=null)return;
             combatNumber=new GUIStyle(sectionStyle){fontSize=33,fontStyle=FontStyle.Bold,wordWrap=false};
             combatSmall=new GUIStyle(menuSkin.label){fontSize=17,alignment=TextAnchor.MiddleLeft,wordWrap=false};
+            combatFeed=new GUIStyle(combatSmall){fontSize=16,clipping=TextClipping.Clip,richText=false};
             combatCenter=new GUIStyle(sectionStyle){fontSize=24,alignment=TextAnchor.MiddleCenter,wordWrap=false};
         }
 

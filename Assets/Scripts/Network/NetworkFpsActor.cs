@@ -2,6 +2,7 @@ using UnityEngine.Rendering.Universal;
 using System;
 using System.Collections.Generic;
 using Unity.Netcode;
+using Unity.Collections;
 using UnityEngine;
 
 namespace SaltLine
@@ -36,6 +37,11 @@ namespace SaltLine
         private Transform bodyPivot;
         private float collapseStarted=-1f;
         private string activeClip;
+        private Transform upperBody;
+        private int lastKillTick=-10000, killChain;
+        public NetworkVariable<FixedString64Bytes> Callsign = new NetworkVariable<FixedString64Bytes>(
+            default,NetworkVariableReadPermission.Everyone,NetworkVariableWritePermission.Owner);
+        public string DisplayCallsign => Callsign.Value.IsEmpty?$"玩家 {OwnerClientId+1}":Callsign.Value.ToString();
         private readonly ViewWeapon[] viewWeapons=new ViewWeapon[Weapons.Count];
         private int shownWeapon=-1, heldWeapon=-1;
         private Transform rightHand, worldItem;
@@ -85,7 +91,10 @@ namespace SaltLine
                 visual.transform.localPosition=Vector3.zero;
                 visual.transform.localScale=Vector3.one*.88f;
                 foreach(var bone in visual.GetComponentsInChildren<Transform>(true))
-                    if(bone.name=="hand_R"){rightHand=bone;break;}
+                    {
+                        if(bone.name=="hand_R")rightHand=bone;
+                        if(bone.name=="spine_1")upperBody=bone;
+                    }
                 characterAnimation=visual.GetComponentInChildren<Animation>();
                 if(characterAnimation!=null)
                 {
@@ -95,6 +104,17 @@ namespace SaltLine
                     foreach(AnimationState clip in characterAnimation)
                         clip.wrapMode=clip.name.EndsWith("_shoot")||clip.name.EndsWith("_reload")||
                             clip.name.EndsWith("_jump")?WrapMode.ClampForever:WrapMode.Loop;
+                    // Firearm shoot clips contain additive deltas (including zero pelvis translation).
+                    // Never crossfade them into the full-body locomotion layer.
+                    foreach(AnimationState clip in characterAnimation)
+                        if((clip.name=="rifle_shoot" || clip.name=="pistol_shoot") && upperBody!=null)
+                        {
+                            clip.layer=1;
+                            clip.blendMode=AnimationBlendMode.Additive;
+                            clip.wrapMode=WrapMode.Once;
+                            clip.AddMixingTransform(upperBody,true);
+                            clip.weight=.75f;
+                        }
                     characterAnimation.Play("rifle_idle");
                 }
                 foreach(var collider in visual.GetComponentsInChildren<Collider>()) Destroy(collider);
@@ -111,6 +131,15 @@ namespace SaltLine
         public override void OnNetworkSpawn()
         {
             all.Add(this);
+            if(IsOwner)
+            {
+                string label=PlayerPrefs.GetString("lobbyPlayerNameV2","").Trim()
+                    .Replace("<","").Replace(">","").Replace("\n","").Replace("\r","");
+                // Cap UTF-8 payload conservatively, including non-BMP characters.
+                if(label.Length>16)label=label.Substring(0,16);
+                if(label.Length>0 && char.IsHighSurrogate(label[label.Length-1]))label=label.Substring(0,label.Length-1);
+                Callsign.Value=new FixedString64Bytes(label);
+            }
             CreateCharacter();
             if(IsServer)
             {
@@ -229,7 +258,7 @@ namespace SaltLine
                 Mathf.Min(spec.AimFov,baseFov*.90f);
             PlayMovementAudio(current,transform.position,true);
             bool aiming=aim && current.hp>0 && current.reloadUntil<=current.tick;
-            sightBlend=Mathf.MoveTowards(sightBlend,aiming?1f:0f,dt*(aiming?7.5f:9f));
+            sightBlend=Mathf.MoveTowards(sightBlend,aiming?1f:0f,dt*(aiming?9f:10f));
             float ads=spec.Melee?0f:Mathf.SmoothStep(0f,1f,sightBlend);
             viewCam.fieldOfView=Mathf.Lerp(baseFov,scopedFov,ads);
 
@@ -239,7 +268,7 @@ namespace SaltLine
             PoseCharacter(current,movement,speed);
             weaponMotion=Mathf.Lerp(weaponMotion,current.grounded?Mathf.Clamp01(speed/5f):0f,bodyBlend);
             stridePhase=Mathf.Repeat(stridePhase+dt*Mathf.Lerp(4f,11f,weaponMotion),2f*Mathf.PI);
-            recoil=Mathf.MoveTowards(recoil,0f,dt*4.5f);
+            recoil=Mathf.MoveTowards(recoil,0f,dt*6.5f);
             if(shownWeapon!=current.weapon)
             {
                 if(shownWeapon>=0 && viewWeapons[shownWeapon]!=null) viewWeapons[shownWeapon].Model.SetActive(false);
@@ -301,7 +330,7 @@ namespace SaltLine
             Vector3 pose=Vector3.Lerp(active.HipPosition,active.AimPosition,ads)+bob;
             float sightSway=1f-ads;
             pose+=new Vector3(wrist*direction*(.027f*preparation-.115f*sweep)-weaponSway.x*.002f*sightSway,
-                landing*sightSway-.15f*equipDip-.105f*lower+.052f*wrist*sweep,-spec.Kick*recoil+.10f*wrist*sweep);
+                landing*sightSway-.15f*equipDip-.105f*lower+.052f*wrist*sweep,-spec.Kick*recoil*Mathf.Lerp(1f,.38f,ads)+.10f*wrist*sweep);
             var actionRotation=Quaternion.Euler(20f*lower+20f*equipDip-weaponSway.y*.82f*sightSway+
                     wrist*(12f*preparation-20f*sweep),
                 direction*wrist*(49f*sweep-17f*preparation)-weaponSway.x*.6f*sightSway,
@@ -476,7 +505,7 @@ namespace SaltLine
             }
             if(characterAnimation==null)return;
             string action=state.reloadUntil>state.tick&& !spec.Melee?"reload":
-                Time.time<remoteShotUntil?"shoot":
+                spec.Melee && Time.time<remoteShotUntil?"shoot":
                 !state.grounded?"jump":state.crouch?(speed>.6f?"crouchMove":"crouchIdle"):
                 speed>.6f?RunDirection(movement):"idle";
             string clip=stance+"_"+action;
@@ -554,7 +583,14 @@ namespace SaltLine
             foreach(var renderer in renderers)
             {
                 renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
-                var local=renderer.localBounds;
+                Bounds local=renderer.localBounds;
+                if(renderer is SkinnedMeshRenderer skin)
+                {
+                    var baked=new Mesh();
+                    skin.BakeMesh(baked);
+                    local=baked.bounds;
+                    Destroy(baked);
+                }
                 for(int corner=0;corner<8;corner++)
                 {
                     var p=new Vector3((corner&1)==0?local.min.x:local.max.x,
@@ -579,10 +615,10 @@ namespace SaltLine
             bool hasIronSights=FindIronSights(spec.Model,out var rear,out var front) && renderers.Length>0;
             if(hasIronSights)
             {
-                // Sampled from the imported weapon meshes. glTFast mirrors local X on import.
-                Transform mesh=renderers[0].transform;
-                rear=holder.transform.InverseTransformPoint(mesh.TransformPoint(rear));
-                front=holder.transform.InverseTransformPoint(mesh.TransformPoint(front));
+                // Anchors were sampled in glTF vertex space, BEFORE inverse-bind skinning.
+                // Apply the same bind matrix and bone transform as the sight geometry.
+                rear=SkinnedSightPoint(renderers[0],holder.transform,rear);
+                front=SkinnedSightPoint(renderers[0],holder.transform,front);
                 aimRotation=Quaternion.FromToRotation(front-rear,Vector3.forward);
                 Vector3 sight=aimRotation*rear;
                 // Place the rear sight at eye relief independently of stock length.
@@ -601,6 +637,20 @@ namespace SaltLine
                 MagazineDirection=magazine==null?Vector3.zero:magazine.parent.InverseTransformVector(-holder.transform.up)
             };
         }
+        static Vector3 SkinnedSightPoint(Renderer renderer,Transform holder,Vector3 gltfPoint)
+        {
+            Vector3 imported=new Vector3(-gltfPoint.x,gltfPoint.y,gltfPoint.z);
+            if(renderer is SkinnedMeshRenderer skin && skin.sharedMesh!=null)
+            {
+                var bones=skin.bones;
+                var binds=skin.sharedMesh.bindposes;
+                for(int i=0;i<bones.Length && i<binds.Length;i++)
+                    if(bones[i]!=null && bones[i].name=="weapon_offset")
+                        return holder.InverseTransformPoint(bones[i].TransformPoint(binds[i].MultiplyPoint3x4(imported)));
+            }
+            return holder.InverseTransformPoint(renderer.transform.TransformPoint(imported));
+        }
+
         static bool FindIronSights(string model,out Vector3 rear,out Vector3 front)
         {
             switch(model)
@@ -839,20 +889,32 @@ namespace SaltLine
             bool hitSurface=target==null && nearest<gun.Range-.001f;
             byte hit=target!=null?(headshot?(byte)3:(byte)2):hitSurface?(byte)1:(byte)0;
             ShotFxRpc(shooter.weapon,origin,origin+dir*nearest,hit);
-            if(target!=null) target.Damage(headshot?gun.HeadDamage:gun.BodyDamage,this,tick);
+            if(target!=null) target.Damage(headshot?gun.HeadDamage:gun.BodyDamage,this,tick,headshot);
         }
-        private void Damage(int amount,NetworkFpsActor attacker,int tick)
+        private void Damage(int amount,NetworkFpsActor attacker,int tick,bool headshot)
         {
             PlayerState p=State;
+            if(!IsServer || p.hp==0)return;
             p.hp=(byte)Mathf.Max(0,p.hp-amount);
             if(p.hp==0)
             {
                 p.deaths++;p.respawnAt=tick+Rulebook.TickRate*5;p.reloadUntil=0;
                 PlayerState a=attacker.State;a.kills++;attacker.State=a;
+                killChain=0;
+                attacker.killChain=tick-attacker.lastKillTick<=Rulebook.TickRate*6?attacker.killChain+1:1;
+                attacker.lastKillTick=tick;
+                attacker.KillConfirmedRpc(Callsign.Value,OwnerClientId,headshot,attacker.killChain,a.weapon);
                 NetworkRound.Instance?.CheckWinner(attacker);
             }
             State=p;
         }
+        [Rpc(SendTo.ClientsAndHost)]
+        private void KillConfirmedRpc(FixedString64Bytes victim,ulong victimId,bool headshot,int chain,byte weapon)
+        {
+            string victimName=victim.IsEmpty?$"玩家 {victimId+1}":victim.ToString();
+            CombatFeedback.Record(DisplayCallsign,victimName,Weapons.Get(weapon).Name,headshot,IsOwner,chain);
+        }
+
         [Rpc(SendTo.ClientsAndHost)]
         private void ShotFxRpc(byte weapon,Vector3 from,Vector3 to,byte hit)
         {
@@ -883,8 +945,15 @@ namespace SaltLine
             }
             else
             {
-                if(activeClip!=null&&activeClip.EndsWith("_shoot")&&characterAnimation!=null&&visual.activeInHierarchy)
-                    characterAnimation.Play(activeClip,PlayMode.StopSameLayer);
+                if(characterAnimation!=null && upperBody!=null && !spec.Melee && State.hp>0)
+                {
+                    string shot=spec.Kind==WeaponClass.Pistol?"pistol_shoot":"rifle_shoot";
+                    if(characterAnimation.GetClip(shot)!=null)
+                    {
+                        characterAnimation[shot].time=0f;
+                        characterAnimation.Play(shot,PlayMode.StopSameLayer);
+                    }
+                }
             }
             if(spec.Melee)CombatAudio.Play(CombatAudio.Cue.Swing,from,IsOwner);
             if(!spec.Melee)
@@ -943,6 +1012,7 @@ namespace SaltLine
             if(!IsServer) return;
             SpawnPoint sp=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
             State=PlayerState.Spawn(sp,State.primary);serverInputs.Clear();lastInput=default;
+            killChain=0;lastKillTick=-10000;
             lastAcceptedSequence=0;lastAppliedSequence=0;
             shotBloom=0f;
             ResetInputSequenceRpc();

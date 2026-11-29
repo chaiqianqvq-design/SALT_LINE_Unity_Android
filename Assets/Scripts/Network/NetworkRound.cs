@@ -36,6 +36,7 @@ namespace SaltLine
             int connected=NetworkManager.ConnectedClientsIds.Count;
             if(connected<2 && !GameLauncher.Practice) return;
             Winner.Value=-1; Tick.Value=0;Phase.Value=1;elapsed=0;
+            AnnounceRoundRpc(true);
             foreach(NetworkFpsActor actor in FindObjectsByType<NetworkFpsActor>(FindObjectsSortMode.None))
                 actor.ResetForMatch();
         }
@@ -57,6 +58,9 @@ namespace SaltLine
             foreach(var p in FindObjectsByType<NetworkFpsActor>(FindObjectsSortMode.None))
                 if(p.State.kills>highest) {highest=p.State.kills;winner=(int)p.OwnerClientId;}
             Winner.Value=winner;
+            AnnounceRoundRpc(false);
         }
+        [Rpc(SendTo.ClientsAndHost)]
+        void AnnounceRoundRpc(bool start) {CombatFeedback.Round(start);}
     }
 }
