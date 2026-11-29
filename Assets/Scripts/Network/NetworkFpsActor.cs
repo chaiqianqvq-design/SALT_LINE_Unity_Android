@@ -53,6 +53,8 @@ namespace SaltLine
         private float viewLift, attackUntil;
         public NetworkVariable<byte> Team = new NetworkVariable<byte>(0);
         public bool IsCt => Team.Value==0;
+        public bool IsTeammate(NetworkFpsActor other) => other!=null &&
+            (NetworkRound.Instance==null || !NetworkRound.Instance.FreeForAll) && Team.Value==other.Team.Value;
         private const float ViewModelFov=58f;
         private float sightBlend, shotBloom, hudBloom;
         private int lastShotTick;
@@ -154,7 +156,7 @@ namespace SaltLine
             CreateCharacter();
             if(IsServer)
             {
-                SpawnPoint sp=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
+                SpawnPoint sp=SelectSpawn();
                 State=PlayerState.Spawn(sp,IsOwner?GameSettings.PrimaryWeapon:RejoinState.PrimaryFor(OwnerClientId));
                 if(RejoinState.TryResume(OwnerClientId,out var previous)) State=previous;
                 predicted=State;
@@ -920,7 +922,7 @@ namespace SaltLine
             NetworkFpsActor target=null;bool headshot=false;
             foreach(var other in all)
             {
-                if(other==this || other.IsCt==IsCt || !other.IsSpawned || other.State.hp==0) continue;
+                if(other==this || IsTeammate(other) || !other.IsSpawned || other.State.hp==0) continue;
                 // Bounded history lookup for visual-time compensation on the host.
                 PlayerState p=RewoundState(other);
                 float neck=p.pos.y+(p.crouch?.91f:1.43f);
@@ -951,7 +953,7 @@ namespace SaltLine
                 attacker.killChain=tick-attacker.lastKillTick<=Rulebook.TickRate*6?attacker.killChain+1:1;
                 attacker.lastKillTick=tick;
                 attacker.KillConfirmedRpc(Callsign.Value,OwnerClientId,headshot,attacker.killChain,a.weapon);
-                NetworkRound.Instance?.CheckWinner(attacker);
+                NetworkRound.Instance?.RecordKill(attacker);
             }
             State=p;
         }
@@ -1070,10 +1072,32 @@ namespace SaltLine
             State=selection;
         }
 
+        SpawnPoint SelectSpawn()
+        {
+            var points=WorldFactory.Instance.Arena.spawns;
+            int start=(int)(OwnerClientId%(ulong)points.Length),chosen=start;
+            float best=-1f;
+            for(int offset=0;offset<points.Length;offset++)
+            {
+                int index=(start+offset)%points.Length;
+                var point=points[index];
+                Vector3 position=new Vector3(point.x,point.y,point.z);
+                float nearest=float.PositiveInfinity;
+                foreach(var actor in all)
+                {
+                    if(actor==this || !actor.IsSpawned || actor.State.hp==0)continue;
+                    float distance=(position-actor.State.pos).sqrMagnitude;
+                    // Avoid spawning inside a teammate as well as in front of an opponent.
+                    if(!IsTeammate(actor) || distance<4f)nearest=Mathf.Min(nearest,distance);
+                }
+                if(nearest>best){best=nearest;chosen=index;}
+            }
+            return points[chosen];
+        }
         void Respawn()
         {
             PlayerState s=State;
-            SpawnPoint spawn=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
+            SpawnPoint spawn=SelectSpawn();
             var fresh=PlayerState.Spawn(spawn,s.primary);
             fresh.kills=s.kills;fresh.deaths=s.deaths;
             State=fresh;serverInputs.Clear();lastInput=default;
@@ -1082,7 +1106,7 @@ namespace SaltLine
         public void ResetForMatch()
         {
             if(!IsServer) return;
-            SpawnPoint sp=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
+            SpawnPoint sp=SelectSpawn();
             State=PlayerState.Spawn(sp,State.primary);serverInputs.Clear();lastInput=default;
             killChain=0;lastKillTick=-10000;
             lastAcceptedSequence=0;lastAppliedSequence=0;

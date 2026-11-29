@@ -136,7 +136,7 @@ namespace SaltLine
             NetworkFpsActor best=null;
             foreach(var actor in all)
             {
-                if(actor==this || !actor.IsSpawned || actor.State.hp==0 || actor.IsCt==IsCt)continue;
+                if(actor==this || !actor.IsSpawned || actor.State.hp==0 || IsTeammate(actor))continue;
                 Vector3 to=actor.transform.position+Vector3.up*(actor.State.crouch?1.05f:1.57f)-origin;
                 float length=to.magnitude;
                 if(length<.01f || length>range)continue;

@@ -13,7 +13,16 @@ namespace SaltLine
         public NetworkVariable<int> Winner = new NetworkVariable<int>(-1);
         public NetworkVariable<int> DurationSeconds = new NetworkVariable<int>(240);
         public NetworkVariable<int> KillTarget = new NetworkVariable<int>(12);
-        private float elapsed;
+        public NetworkVariable<int> Mode = new NetworkVariable<int>(0);
+        public NetworkVariable<int> CtScore = new NetworkVariable<int>(0);
+        public NetworkVariable<int> TScore = new NetworkVariable<int>(0);
+        public NetworkVariable<int> WinningTeam = new NetworkVariable<int>(-1);
+        public bool FreeForAll => Mode.Value==1;
+        public string ModeName => FreeForAll?"个人乱斗":"阵营作战";
+        public void SetHostMode(int mode)
+        {
+            if(IsServer && Phase.Value==0)Mode.Value=Mathf.Clamp(mode,0,1);
+        }
         public int SecondsLeft => Mathf.Max(0,DurationSeconds.Value-Tick.Value/Rulebook.TickRate);
         void Awake() { Instance=this; }
         public override void OnNetworkSpawn()
@@ -25,13 +34,14 @@ namespace SaltLine
         }
         public override void OnNetworkDespawn() { ArenaIndex.OnValueChanged -= MapChanged; }
         void MapChanged(int before,int after) { WorldFactory.Instance?.Build(after); }
-        public void ConfigureHost(int map,int seconds=240,int kills=12)
+        public void ConfigureHost(int map,int seconds=240,int kills=12,int mode=0)
         {
             if(!IsServer) return;
             ArenaIndex.Value=Mathf.Clamp(map,0,Arenas.Count-1);
             DurationSeconds.Value=Mathf.Clamp(seconds,60,1800);
             KillTarget.Value=Mathf.Clamp(kills,5,100);
-            Phase.Value=0;Tick.Value=0;Winner.Value=-1;
+            Phase.Value=0;Tick.Value=0;Winner.Value=-1;WinningTeam.Value=-1;
+            Mode.Value=Mathf.Clamp(mode,0,1);CtScore.Value=0;TScore.Value=0;
             WorldFactory.Instance?.Build(map);
         }
         public void StartMatch()
@@ -39,7 +49,8 @@ namespace SaltLine
             if(!IsServer) return;
             int connected=NetworkManager.ConnectedClientsIds.Count;
             if(connected<2 && !GameLauncher.Practice) return;
-            Winner.Value=-1; Tick.Value=0;Phase.Value=1;elapsed=0;
+            Winner.Value=-1;WinningTeam.Value=-1;CtScore.Value=0;TScore.Value=0;
+            Tick.Value=0;Phase.Value=1;
             AnnounceRoundRpc(true);
             foreach(NetworkFpsActor actor in FindObjectsByType<NetworkFpsActor>(FindObjectsSortMode.None))
                 actor.ResetForMatch();
@@ -50,18 +61,34 @@ namespace SaltLine
             Tick.Value++;
             if(Tick.Value>=DurationSeconds.Value*Rulebook.TickRate) Finish();
         }
-        public void CheckWinner(NetworkFpsActor actor)
+        public void RecordKill(NetworkFpsActor actor)
         {
-            if(IsServer && Phase.Value==1 && actor.State.kills>=KillTarget.Value) Finish();
+            if(!IsServer || Phase.Value!=1)return;
+            int score=actor.State.kills;
+            if(!FreeForAll)
+            {
+                if(actor.IsCt){CtScore.Value++;score=CtScore.Value;}
+                else {TScore.Value++;score=TScore.Value;}
+            }
+            if(score>=KillTarget.Value)Finish();
         }
         void Finish()
         {
             if(!IsServer || Phase.Value!=1) return;
             Phase.Value=2;
-            int highest=-1, winner=-1;
-            foreach(var p in FindObjectsByType<NetworkFpsActor>(FindObjectsSortMode.None))
-                if(p.State.kills>highest) {highest=p.State.kills;winner=(int)p.OwnerClientId;}
-            Winner.Value=winner;
+            Winner.Value=-1;WinningTeam.Value=-1;
+            if(FreeForAll)
+            {
+                int highest=-1,winner=-1;
+                foreach(var p in NetworkFpsActor.All)
+                {
+                    if(!p.IsSpawned)continue;
+                    if(p.State.kills>highest){highest=p.State.kills;winner=(int)p.OwnerClientId;}
+                    else if(p.State.kills==highest)winner=-1;
+                }
+                Winner.Value=winner;
+            }
+            else if(CtScore.Value!=TScore.Value)WinningTeam.Value=CtScore.Value>TScore.Value?0:1;
             AnnounceRoundRpc(false);
         }
         [Rpc(SendTo.ClientsAndHost)]

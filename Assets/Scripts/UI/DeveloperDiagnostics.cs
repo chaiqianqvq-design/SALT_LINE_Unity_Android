@@ -106,7 +106,7 @@ namespace SaltLine
                 if(feet.z<=.1f || head.z<=.1f)continue;
                 float height=Mathf.Abs(head.y-feet.y),width=height*.42f;
                 var box=new Rect(feet.x-width*.5f,Screen.height-Mathf.Max(head.y,feet.y),width,height);
-                GUI.color=actor.IsCt==selected.IsCt?Color.cyan:new Color(1f,.42f,.22f);
+                GUI.color=selected.IsTeammate(actor)?Color.cyan:new Color(1f,.42f,.22f);
                 GUI.DrawTexture(new Rect(box.x,box.y,box.width,2),Texture2D.whiteTexture);
                 GUI.DrawTexture(new Rect(box.x,box.yMax-2,box.width,2),Texture2D.whiteTexture);
                 GUI.DrawTexture(new Rect(box.x,box.y,2,box.height),Texture2D.whiteTexture);

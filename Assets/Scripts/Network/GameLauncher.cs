@@ -103,7 +103,7 @@ namespace SaltLine
         }
         private ushort roomPort;
         private int mapIndex=0,capacity=8,settingsTab;
-        private int roomMinutes=4,roomKillTarget=12;
+        private int roomMinutes=4,roomKillTarget=12,roomMode=0;
         private bool listed=true,showSettings=false,showPause=false,busy=false;
         private bool reconnecting=false,shouldReconnect=false,hostReady=false;
         private Coroutine heartbeatRoutine, reconnectRoutine;
@@ -163,7 +163,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=12;
+            manager.NetworkConfig.ProtocolVersion=13;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
@@ -363,7 +363,7 @@ namespace SaltLine
                 status="对局初始化超时，请重试";
                 yield break;
             }
-            NetworkRound.Instance.ConfigureHost(mapIndex,roomMinutes*60,roomKillTarget);
+            NetworkRound.Instance.ConfigureHost(mapIndex,roomMinutes*60,roomKillTarget,roomMode);
             hostReady=online;
             if(!online)
             {
@@ -849,6 +849,22 @@ namespace SaltLine
             Fill(new Rect(statusArea.x+72,statusArea.y+10,1,22),Card);
             Fill(new Rect(statusArea.xMax-72,statusArea.y+10,1,22),Card);
 
+            if(round!=null)
+            {
+                string scores=round.FreeForAll?"个人乱斗":$"阵营作战　{round.CtScore.Value} : {round.TScore.Value}";
+                if(round.Phase.Value==2)
+                {
+                    if(round.FreeForAll)
+                    {
+                        scores="平局";
+                        foreach(var actor in NetworkFpsActor.All)
+                            if(actor.IsSpawned && (int)actor.OwnerClientId==round.Winner.Value)
+                                scores=actor.DisplayCallsign+" 获胜";
+                    }
+                    else scores=round.WinningTeam.Value<0?"平局":round.WinningTeam.Value==0?"蓝方获胜":"橙方获胜";
+                }
+                GUI.Label(new Rect((w-400)*.5f,59,400,28),scores,combatCenter);
+            }
             var weapon=Weapons.Get(state.weapon);
             if(gamePing>0)
                 GUI.Label(new Rect(w-167,65,145,25),
