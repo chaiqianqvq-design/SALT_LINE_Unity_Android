@@ -84,6 +84,7 @@ namespace SaltLine
             RenderSettings.fogColor=index==2?new Color(.54f,.48f,.40f):index==1
                 ?new Color(.24f,.33f,.41f):new Color(.32f,.37f,.43f);
             RenderSettings.fogDensity=index==2?.0026f:index==1?.0035f:.0065f;
+            AddQualityDetails();
             AddAmbientReflection();
             ApplyLighting(GameSettings.HighQuality);
         }
@@ -269,6 +270,7 @@ namespace SaltLine
         public void ApplyLighting(bool high)
         {
             int tier=GameSettings.Quality;
+            ApplyQualityDetails(tier);
             var sun=RenderSettings.sun;
             if(sun!=null)
             {
