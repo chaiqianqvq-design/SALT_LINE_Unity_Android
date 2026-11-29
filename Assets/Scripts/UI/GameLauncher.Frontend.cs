@@ -20,23 +20,6 @@ namespace SaltLine
         private string probingRoom="";
         private readonly Dictionary<string,(int ms,float until)> roomLatency=new Dictionary<string,(int,float)>();
         private readonly List<RoomRecord> visibleRooms = new List<RoomRecord>();
-        private static readonly string[] ConnectionLabels = {"自动直连", "仅 UDP 打洞", "房主端口", "服务器中继"};
-        private static readonly string[] ConnectionDescriptions = {
-            "先尝试 UDP 打洞，失败后尝试房主端口。",
-            "仅通过 UDP 打洞与房主直连。",
-            "房主有可从公网访问的游戏端口时使用。",
-            "经大厅服务器转发到房主。房间需支持中继，延迟取决于服务器线路。"
-        };
-        private ConnectionMode SavedConnectionMode
-        {
-            get
-            {
-                int saved = PlayerPrefs.GetInt(ConnectionModeKey);
-                return saved >= 0 && saved < ConnectionLabels.Length
-                    ? (ConnectionMode)saved : ConnectionMode.AutomaticDirect;
-            }
-        }
-
         IEnumerator CaptureMapPreviews()
         {
             if (menuCamera == null)
@@ -288,7 +271,7 @@ namespace SaltLine
                 GUI.EndScrollView();
             }
 
-            if (SavedConnectionMode!=ConnectionMode.Relay && selected!=null &&
+            if (selected!=null &&
                 Event.current.type==EventType.Repaint && probingRoom.Length==0 &&
                 (!roomLatency.TryGetValue(selected.code,out var sample) || Time.unscaledTime>=sample.until))
             {
@@ -382,7 +365,6 @@ namespace SaltLine
 
         string ReadLatency(string code)
         {
-            if(SavedConnectionMode==ConnectionMode.Relay)return "—";
             if(roomLatency.TryGetValue(code,out var result) && result.ms>0 && Time.unscaledTime<result.until)
                 return $"约 {result.ms} ms";
             return probingRoom==code?"检测中":"—";
@@ -486,7 +468,11 @@ namespace SaltLine
                 reconnecting ? "重连 · " + loadingStage : loadingStage;
             int percent = awaitingPlayer ? 95 : loadingPercent;
             float actionsWidth = reconnecting ? 112 : 0;
-            GUI.Label(new Rect(48, h - 111, w - 96 - actionsWidth, 36), stage, sectionStyle);
+            GUI.Label(new Rect(48, h - 121, w - 96 - actionsWidth, 36), stage, sectionStyle);
+            string detail = loadingMap ? "本地地图生成 · 阶段进度" : "阶段进度";
+            float elapsed = Mathf.Max(0, Time.realtimeSinceStartup - loadingStartedAt);
+            GUI.Label(new Rect(48, h - 87, w - 96, 24),
+                detail + "　已用 " + elapsed.ToString("F1") + " 秒", captionStyle);
             var track = new Rect(46, h - 57, w - 160, 10);
             Fill(track, Edge);
             Fill(new Rect(track.x, track.y, track.width * percent / 100f, track.height), Accent);
@@ -569,21 +555,15 @@ namespace SaltLine
 
         void DrawConnectionSettings()
         {
-            var saved = SavedConnectionMode;
-            GUILayout.Label("加入房间的连接方式（下次入房生效）", captionStyle);
-            GUILayout.Space(8);
-            for (int i = 0; i < ConnectionLabels.Length; i++)
-            {
-                var option = (ConnectionMode)i;
-                if (SettingsOption(ConnectionLabels[i], option == saved) && option != saved)
-                {
-                    PlayerPrefs.SetInt(ConnectionModeKey, i);
-                    PlayerPrefs.Save();
-                    saved = option;
-                }
-                GUILayout.Label(ConnectionDescriptions[i], captionStyle);
-                GUILayout.Space(8);
-            }
+            GUILayout.Label("内置自动组网",sectionStyle);
+            GUILayout.Space(12);
+            GUILayout.Label("在联机大厅创建房间或点加入，游戏会自动建立连接。",captionStyle);
+            GUILayout.Space(12);
+            GUILayout.Label("首次联机请允许系统弹出的连接请求。",captionStyle);
+            GUILayout.Space(12);
+            GUILayout.Label("房间退出后自动关闭连接。",captionStyle);
+            GUILayout.Space(12);
+            GUILayout.Label("安卓只能同时运行一个 VPN；已有 VPN 可能被房间连接替换。",captionStyle);
         }
     }
 }
