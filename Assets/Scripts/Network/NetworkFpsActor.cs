@@ -653,19 +653,20 @@ namespace SaltLine
 
         static bool FindIronSights(string model,out Vector3 rear,out Vector3 front)
         {
+            // Sight line clears the rear notch and front post; it must not run through receiver metal.
             switch(model)
             {
                 case "ak47-vulcan":
-                    rear=new Vector3(0f,.097f,.235f);
-                    front=new Vector3(0f,.099f,.620f);
+                    rear=new Vector3(0f,.1125f,.235f);
+                    front=new Vector3(0f,.114f,.620f);
                     return true;
                 case "m4a1-printstream":
-                    rear=new Vector3(0f,.192f,.029f);
-                    front=new Vector3(0f,.186f,.452f);
+                    rear=new Vector3(0f,.205f,.029f);
+                    front=new Vector3(0f,.197f,.452f);
                     return true;
                 case "deagle-printstream":
-                    rear=new Vector3(.001f,.104f,-.020f);
-                    front=new Vector3(.001f,.112f,.215f);
+                    rear=new Vector3(.001f,.115f,-.020f);
+                    front=new Vector3(.001f,.1145f,.215f);
                     return true;
                 default:
                     rear=front=Vector3.zero;
