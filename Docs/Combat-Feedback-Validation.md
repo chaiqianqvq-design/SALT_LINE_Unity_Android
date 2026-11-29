@@ -2,7 +2,7 @@
 
 Based on verified Mac build 11, a516a3015544841774e1dfb9221d8a38131a76ad.
 
-- Apply weapon_offset inverse-bind skinning to sampled iron-sight anchors. Previously, mesh-space anchors were transformed as unskinned points, reversing the ADS alignment relative to the visible gun. Bake current skinned bounds once per weapon for wall clearance.
+- Apply weapon_offset inverse-bind skinning to sampled iron-sight anchors. Previously, mesh-space anchors were transformed as unskinned points, reversing the ADS alignment relative to the visible gun. Bake current skinned bounds once per weapon for wall clearance. Ray-test all material primitives to raise each aim line above receiver/rear-notch geometry, not just align anchor positions.
 - Rifle/pistol shoot tracks are additive rotations and zero pelvis translation. Keep locomotion on layer 0; apply firing deltas only from spine_1 on additive layer 1.
 - Host confirms death once, then sends bounded kill feed, local kill/headshot/chain banner and original English radio announcements. Start/end announcements are host events. No Valve sound recordings are included.
 - Stable HUD slots 0–8 retained; slot 9 adds movable/scalable movement joystick. Fire diameter +16%, ADS diameter +25%; all scales up to 220%. Movement capture follows the edited joystick position.
