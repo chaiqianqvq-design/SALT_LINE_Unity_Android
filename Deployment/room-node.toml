@@ -1,0 +1,20 @@
+# Only 156.254.6.107 hosts the lobby and this rendezvous node.
+instance_name = "saltline-rendezvous"
+hostname = "saltline-rendezvous"
+listeners = ["udp://0.0.0.0:11010", "tcp://0.0.0.0:11010"]
+stun_servers = ["156.254.6.107:3478", "156.254.6.107:3479"]
+tcp_stun_servers = ["156.254.6.107:3478"]
+stun_servers_v6 = []
+
+[network_identity]
+network_name = "saltline-rendezvous"
+network_secret = ""
+
+[flags]
+no_tun = true
+bind_device = false
+enable_exit_node = false
+relay_network_whitelist = "saltline-*"
+relay_all_peer_rpc = false
+# Permit encrypted fallback through the existing server; it cannot reduce its RTT.
+foreign_relay_bps_limit = "8388608"

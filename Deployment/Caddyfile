@@ -1,0 +1,21 @@
+{
+    admin off
+}
+
+https://156.254.6.107 {
+    tls {
+        issuer acme https://acme-v02.api.letsencrypt.org/directory {
+            profile shortlived
+        }
+    }
+
+    @gameApi path /gameapi/healthz /gameapi/v1/rooms /gameapi/v1/rooms/*
+    handle @gameApi {
+        reverse_proxy 127.0.0.1:3001 {
+            header_up X-Saltline-Client-IP {http.request.remote.host}
+        }
+    }
+    handle {
+        respond 404
+    }
+}

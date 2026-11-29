@@ -1,0 +1,81 @@
+name: saltline-v7
+services:
+  coordinator:
+    image: node:22-alpine
+    init: true
+    user: node
+    restart: unless-stopped
+    network_mode: host
+    working_dir: /app
+    command: ["node", "server.mjs"]
+    read_only: true
+    environment:
+      PORT: "3001"
+      SALTLINE_BIND: "127.0.0.1"
+      SALTLINE_LOOPBACK_PROXY: "1"
+      SALTLINE_BASE_PATH: "/gameapi"
+      SALTLINE_PUNCH_PORT: "17877"
+      SALTLINE_UDP_RELAY: "1"
+      SALTLINE_EASYTIER: "1"
+    volumes:
+      - ./Coordinator:/app:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/gameapi/healthz').then(r=>{if(!r.ok)throw Error('HTTP');return r.json()}).then(r=>{if(r.punchPort!==17877||r.integratedNetworking!==true)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 8
+  room-network:
+    image: easytier/easytier:v2.7.0
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    command: ["--config-file", "/etc/easytier/room-node.toml", "--rpc-portal", "127.0.0.1:15888"]
+    volumes:
+      - ./room-node.toml:/etc/easytier/room-node.toml:ro
+    tmpfs:
+      - /tmp:size=32m
+  room-stun:
+    image: coturn/coturn:4.6.3
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    command:
+      - -n
+      - --stun-only
+      - --no-auth
+      - --pidfile=/tmp/turnserver.pid
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --listening-ip=0.0.0.0
+      - --listening-port=3478
+      - --alt-listening-port=3479
+      - --log-file=stdout
+      - --simple-log
+      - --no-software-attribute
+    tmpfs:
+      - /var/lib/coturn:size=8m
+      - /tmp:size=8m
+  https:
+    image: caddy:2.11-alpine
+    profiles: ["standalone"]
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      coordinator:
+        condition: service_healthy
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+volumes:
+  certificates:
+  caddy_config:
