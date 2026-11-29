@@ -17,6 +17,15 @@ namespace SaltLine
         public NetworkVariable<int> CtScore = new NetworkVariable<int>(0);
         public NetworkVariable<int> TScore = new NetworkVariable<int>(0);
         public NetworkVariable<int> WinningTeam = new NetworkVariable<int>(-1);
+        public NetworkVariable<int> WeaponRule=new NetworkVariable<int>(0);
+        public string RuleName => WeaponRule.Value==1?"刀战":WeaponRule.Value==2?"狙击战":"标准";
+        public bool AllowsWeapon(int id)=>id>=0 && id<Weapons.Count && (WeaponRule.Value==1?id>=Weapons.FirstKnife:WeaponRule.Value==2?id==2 || id>=Weapons.FirstKnife:true);
+        public void SetHostWeaponRule(int rule){if(IsServer && Phase.Value==0)WeaponRule.Value=Mathf.Clamp(rule,0,2);}
+        public void ApplyLoadout(ref PlayerState state)
+        {
+            if(WeaponRule.Value==2 && state.primary!=2){state.primary=2;state.primaryAmmo=new AmmoState(2);}
+            if(!AllowsWeapon(state.weapon))state.weapon=WeaponRule.Value==1?Weapons.FirstKnife:(byte)2;
+        }
         public bool FreeForAll => Mode.Value==1;
         public string ModeName => FreeForAll?"个人乱斗":"阵营作战";
         public void SetHostMode(int mode)
@@ -34,21 +43,21 @@ namespace SaltLine
         }
         public override void OnNetworkDespawn() { ArenaIndex.OnValueChanged -= MapChanged; }
         void MapChanged(int before,int after) { WorldFactory.Instance?.Build(after); }
-        public void ConfigureHost(int map,int seconds=240,int kills=12,int mode=0)
+        public void ConfigureHost(int map,int seconds=240,int kills=12,int mode=0,int weaponRule=0)
         {
             if(!IsServer) return;
             ArenaIndex.Value=Mathf.Clamp(map,0,Arenas.Count-1);
             DurationSeconds.Value=Mathf.Clamp(seconds,60,1800);
             KillTarget.Value=Mathf.Clamp(kills,5,100);
             Phase.Value=0;Tick.Value=0;Winner.Value=-1;WinningTeam.Value=-1;
+            WeaponRule.Value=Mathf.Clamp(weaponRule,0,2);
             Mode.Value=Mathf.Clamp(mode,0,1);CtScore.Value=0;TScore.Value=0;
             WorldFactory.Instance?.Build(map);
         }
         public void StartMatch()
         {
             if(!IsServer) return;
-            int connected=NetworkManager.ConnectedClientsIds.Count;
-            if(connected<2 && !GameLauncher.Practice) return;
+            if(Phase.Value==1)return;
             Winner.Value=-1;WinningTeam.Value=-1;CtScore.Value=0;TScore.Value=0;
             Tick.Value=0;Phase.Value=1;
             AnnounceRoundRpc(true);
@@ -83,7 +92,7 @@ namespace SaltLine
                 foreach(var p in NetworkFpsActor.All)
                 {
                     if(!p.IsSpawned)continue;
-                    if(p.State.kills>highest){highest=p.State.kills;winner=(int)p.OwnerClientId;}
+                    if(p.State.kills>highest){highest=p.State.kills;winner=(int)p.ActorId;}
                     else if(p.State.kills==highest)winner=-1;
                 }
                 Winner.Value=winner;

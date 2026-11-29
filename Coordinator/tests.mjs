@@ -298,3 +298,24 @@ test('fixed /gameapi deployment supports protocol 5 and rejects legacy root rout
   assert.equal(guest.hostIp,'203.0.113.10');
  } finally {server.close();await once(server,'close');}
 });
+
+test('solo host starts, late guest joins, host bot roster consumes capacity',async t=>{
+ const s=createCoordinator({port:0,host:'127.0.0.1',easyTierEnabled:true});t.after(()=>s.close());await once(s,'listening');
+ const base='http://127.0.0.1:'+s.address().port;
+ const post=async(path,body)=>{const r=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return {status:r.status,...await r.json()};};
+ const host=await post('/v1/rooms',{map:'tidal',capacity:3,name:'Host',port:7777,protocol:8,confirmRoster:true});
+ const path='/v1/rooms/'+host.code;
+ assert.equal((await post(path+'/heartbeat',{token:host.token,ready:true})).phase,'lobby');
+ assert.equal((await post(path+'/start',{token:'fake'})).status,403);
+ assert.equal((await post(path+'/start',{token:host.token})).status,200);
+ const guest=await post(path+'/join',{protocol:8,name:'Late'});assert.equal(guest.status,200);
+ assert.equal((await post(path+'/approve',{token:host.token,member:guest.token})).status,200);
+ assert.equal((await post(path+'/heartbeat',{token:guest.token,bots:[{id:'4',name:'Fake'}]})).players,1);
+ const hb=await post(path+'/heartbeat',{token:host.token,connected:[guest.token],bots:[{id:'100',name:'Nova'}]});
+ assert.equal(hb.players,3);
+ const rooms=(await(await fetch(base+'/v1/rooms?view=all')).json()).rooms;
+ assert.equal(rooms[0].full,true);assert.equal(rooms[0].players,3);assert.equal(rooms[0].roster[2].name,'Nova');
+ assert.equal((await post(path+'/join',{protocol:8,name:'Full'})).status,409);
+ await post(path+'/heartbeat',{token:host.token,connected:[guest.token],bots:[]});
+ assert.equal((await post(path+'/join',{protocol:8,name:'Third'})).status,200);
+});

@@ -12,10 +12,10 @@ namespace SaltLine
         {
             var ids=new List<ulong>(8);
             foreach(var actor in all)
-                if(actor.IsSpawned && (!team || actor==this || IsTeammate(actor)))ids.Add(actor.OwnerClientId);
+                if(actor.IsSpawned && !actor.IsBot && (!team || actor==this || IsTeammate(actor)))ids.Add(actor.OwnerClientId);
             return ids.ToArray();
         }
-        public void SendChat(string message,bool team){if(IsOwner)ChatRpc(message,team);}
+        public void SendChat(string message,bool team){if(IsLocalPlayer)ChatRpc(message,team);}
         [Rpc(SendTo.Server)]
         void ChatRpc(string message,bool team,RpcParams rpc=default)
         {
@@ -30,7 +30,7 @@ namespace SaltLine
             =>RoomCommunications.ReceiveText(name,message,team);
         public void SendVoice(byte[] data,bool team)
         {
-            if(IsOwner && data!=null && data.Length==320)VoiceRpc(data,team);
+            if(IsLocalPlayer && data!=null && data.Length==320)VoiceRpc(data,team);
         }
         [Rpc(SendTo.Server,Delivery=RpcDelivery.Unreliable)]
         void VoiceRpc(byte[] data,bool team,RpcParams rpc=default)
@@ -43,7 +43,7 @@ namespace SaltLine
         [ClientRpc(Delivery=RpcDelivery.Unreliable)]
         void VoiceClientRpc(byte[] data,ClientRpcParams delivery=default)
         {
-            if(IsOwner || data==null || data.Length!=320 || RoomCommunications.Muted(OwnerClientId))return;
+            if(IsLocalPlayer || data==null || data.Length!=320 || RoomCommunications.Muted(OwnerClientId))return;
             var player=GetComponent<RoomVoicePlayback>();
             if(player==null)player=gameObject.AddComponent<RoomVoicePlayback>();
             player.Push(data);

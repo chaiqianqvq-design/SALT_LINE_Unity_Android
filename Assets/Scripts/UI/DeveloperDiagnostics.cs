@@ -9,6 +9,7 @@ namespace SaltLine
         static Vector2 heldPosition;
         static string accessStatus="";
         bool advanced,previousAdmin;
+        string botName="Player";int botLevel=1;
         ulong targetId;
         string targetName="",targetModel="";
         int targetWeapon,targetDamage=100;
@@ -34,14 +35,14 @@ namespace SaltLine
                 Vector2.Distance(heldPosition,e.mousePosition)>15f))heldAt=-1f;
             if(heldAt>=0f && Time.unscaledTime-heldAt>=2.5f)
             {Visible=true;accessStatus="";heldAt=-1f;
-                foreach(var actor in NetworkFpsActor.All)if(actor.IsOwner && actor.IsSpawned)actor.RequestDeveloperAccess();}
+                foreach(var actor in NetworkFpsActor.All)if(actor.IsLocalPlayer && actor.IsSpawned)actor.RequestDeveloperAccess();}
         }
         public static void AccessFailed(string message="授权不可用")=>accessStatus=message;
         void Update()
         {
             NetworkFpsActor local=null;
             foreach(var actor in NetworkFpsActor.All)
-                if(actor.IsOwner && actor.IsSpawned){local=actor;break;}
+                if(actor.IsLocalPlayer && actor.IsSpawned){local=actor;break;}
             if(local!=selected)
             {
                 selected=local;options=0;model="";accessStatus="";
@@ -115,10 +116,14 @@ namespace SaltLine
         void DrawAdmin()
         {
             adminScroll=GUILayout.BeginScrollView(adminScroll,GUILayout.Height(310));
+            GUILayout.Label("添加 AI");
+            botName=GUILayout.TextField(botName,18);
+            botLevel=GUILayout.Toolbar(botLevel,new[]{"Low","Medium","High"});
+            if(GUILayout.Button("添加"))selected.AddBot(botName,botLevel);
             foreach(var actor in NetworkFpsActor.All)
-                if(actor.IsSpawned && GUILayout.Button((targetId==actor.OwnerClientId?"● ":"")+actor.DisplayCallsign))
+                if(actor.IsSpawned && GUILayout.Button((targetId==actor.ActorId?"● ":"")+actor.DisplayCallsign))
                 {
-                    targetId=actor.OwnerClientId;targetName=actor.DisplayCallsign;
+                    targetId=actor.ActorId;targetName=actor.DisplayCallsign;
                     targetModel=actor.DeveloperModel.Value.ToString();targetWeapon=actor.State.weapon;targetDamage=actor.DamagePercent.Value;
                 }
             GUILayout.Label("名称");targetName=GUILayout.TextField(targetName,18);

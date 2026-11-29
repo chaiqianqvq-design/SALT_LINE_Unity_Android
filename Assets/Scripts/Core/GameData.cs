@@ -95,6 +95,7 @@ namespace SaltLine
         public static byte SlotWeapon(int slot,byte primary) =>
             slot==0?primary:slot==1?FirstPistol:FirstKnife;
         public static bool CanEquip(byte primary,int weapon) =>
-            weapon==primary || weapon==FirstPistol || weapon==FirstKnife;
+            (NetworkRound.Instance==null || NetworkRound.Instance.AllowsWeapon(weapon)) &&
+            (weapon==primary || weapon==FirstPistol || weapon>=FirstKnife && weapon<Count);
     }
 }

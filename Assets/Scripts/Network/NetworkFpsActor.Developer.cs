@@ -46,11 +46,11 @@ namespace SaltLine
             rightHand=leftHand=upperBody=worldItem=null;
             heldWeapon=-1;activeClip=null;collapseStarted=-1f;
             CreateCharacter();
-            ConfigureBodyShadows(visual,IsOwner);
+            ConfigureBodyShadows(visual,IsLocalPlayer);
         }
         public void RequestDeveloperAccess()
         {
-            if(!IsOwner || !IsSpawned || DeveloperChallenge.Value.IsEmpty ||
+            if(!IsLocalPlayer || !IsSpawned || DeveloperChallenge.Value.IsEmpty ||
                 Time.unscaledTime<nextDeveloperProof)return;
             nextDeveloperProof=Time.unscaledTime+3f;
             try
@@ -96,11 +96,11 @@ namespace SaltLine
         [Rpc(SendTo.ClientsAndHost)]
         void DeveloperReplyRpc(bool valid,ulong client)
         {
-            if(IsOwner && OwnerClientId==client)DeveloperDiagnostics.AccessFailed(valid?"":"授权校验失败");
+            if(IsLocalPlayer && OwnerClientId==client)DeveloperDiagnostics.AccessFailed(valid?"":"授权校验失败");
         }
         public void ConfigurePlayer(ulong target,string name,string model,int weapon,int damage,bool restore=false)
         {
-            if(IsOwner && DeveloperAdmin.Value)ConfigurePlayerRpc(target,name,model,weapon,damage,restore);
+            if(IsLocalPlayer && DeveloperAdmin.Value)ConfigurePlayerRpc(target,name,model,weapon,damage,restore);
         }
         [Rpc(SendTo.Server)]
         void ConfigurePlayerRpc(ulong target,string name,string model,int weapon,int damage,bool restore,RpcParams rpc=default)
@@ -108,7 +108,7 @@ namespace SaltLine
             if(rpc.Receive.SenderClientId!=OwnerClientId || !DeveloperAdmin.Value)return;
             foreach(var actor in all)
             {
-                if(!actor.IsSpawned || actor.OwnerClientId!=target)continue;
+                if(!actor.IsSpawned || actor.ActorId!=target)continue;
                 if(restore)
                 {
                     actor.HasAdminName.Value=false;actor.AdminName.Value=default;
@@ -116,6 +116,7 @@ namespace SaltLine
                 }
                 if(name==null || name.Length>18 || Encoding.UTF8.GetByteCount(name)>60 ||
                     name.Contains("<") || name.Contains(">") || name.Contains("\n") || name.Contains("\r"))return;
+                if(NetworkRound.Instance!=null && !NetworkRound.Instance.AllowsWeapon(weapon))return;
                 if(!ValidDeveloperModel(model) || weapon<0 || weapon>=Weapons.Count || damage<0 || damage>500)return;
                 actor.AdminName.Value=new FixedString64Bytes(name);actor.HasAdminName.Value=true;
                 actor.DeveloperModel.Value=new FixedString128Bytes(model);actor.DamagePercent.Value=damage;
@@ -132,7 +133,7 @@ namespace SaltLine
             !model.Contains("..") && Resources.Load<GameObject>(model)!=null));
         public void SetDeveloperOptions(byte flags,string model)
         {
-            if(IsOwner && DeveloperAuthorized.Value)DeveloperOptionsRpc(flags,model??"");
+            if(IsLocalPlayer && DeveloperAuthorized.Value)DeveloperOptionsRpc(flags,model??"");
         }
         [Rpc(SendTo.Server)]
         void DeveloperOptionsRpc(byte flags,string model,RpcParams rpc=default)

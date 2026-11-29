@@ -14,7 +14,7 @@ namespace SaltLine
         public void CustomModelReady(string id){if(IsSpawned && DeveloperModel.Value.ToString()==id)RefreshCharacter();}
         public void UploadModel(string filename)
         {
-            if(!IsOwner || !DeveloperAuthorized.Value || uploadingModel)return;
+            if(!IsLocalPlayer || !DeveloperAuthorized.Value || uploadingModel)return;
             try
             {
                 var id=RuntimeModels.ImportFile(filename);

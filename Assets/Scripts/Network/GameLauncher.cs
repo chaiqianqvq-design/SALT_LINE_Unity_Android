@@ -30,7 +30,8 @@ namespace SaltLine
     [Serializable] public class RoomRequest { public string name,map;public int capacity,port,protocol;public bool listed=true,confirmRoster=true,relayCapable=true; }
     [Serializable] public class TokenRequest {public string name,token;public int protocol;}
     [Serializable] public class ApproveMemberRequest {public string token,member;}
-    [Serializable] public class HostHeartbeat {public string token;public string[] connected;public int probePort;public bool ready;}
+    [Serializable] public class HostHeartbeat {public string token;public string[] connected;public int probePort;public bool ready;public LobbyBot[] bots;}
+    [Serializable] public class LobbyBot {public string id,name;}
 
     // Gameplay always runs on the room host, including when packets are relayed.
     public sealed partial class GameLauncher : MonoBehaviour
@@ -103,7 +104,7 @@ namespace SaltLine
         }
         private ushort roomPort;
         private int mapIndex=0,capacity=8,settingsTab;
-        private int roomMinutes=4,roomKillTarget=12,roomMode=0;
+        private int roomMinutes=4,roomKillTarget=12,roomMode=0,roomWeaponRule=0;
         private bool listed=true,showSettings=false,showPause=false,busy=false;
         private bool reconnecting=false,shouldReconnect=false,hostReady=false;
         private Coroutine heartbeatRoutine, reconnectRoutine;
@@ -145,6 +146,7 @@ namespace SaltLine
         private Vector3 yardCameraPosition;
         private Quaternion yardCameraRotation;
         private int menuCameraMap=-1;
+        public int RoomCapacity=>capacity;
         void Awake(){Instance=this;Application.runInBackground=true;Time.fixedDeltaTime=1f/Rulebook.TickRate;}
         IEnumerator Start()
         {
@@ -163,7 +165,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=14;
+            manager.NetworkConfig.ProtocolVersion=15;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
@@ -187,7 +189,7 @@ namespace SaltLine
             response.Approved=req.ClientNetworkId==NetworkManager.ServerClientId;
             response.CreatePlayerObject=response.Approved;
             if(response.Approved)return;
-            if(roomCode.Length==0 || roomToken.Length==0 || manager.ConnectedClientsIds.Count>=capacity ||
+            if(roomCode.Length==0 || roomToken.Length==0 || NetworkFpsActor.All.Count>=capacity ||
                 req.Payload==null || req.Payload.Length!=33 || !Weapons.IsPrimary(req.Payload[32]))
             {
                 response.Reason="房间暂不可加入";
@@ -208,7 +210,7 @@ namespace SaltLine
                     foreach(ulong connected in manager.ConnectedClientsIds)
                         if(RejoinState.TryGetToken(connected,out string member) && member==token) {unique=false;break;}
                 bool allowed=reply!=null && reply.ok && code==roomCode && manager.IsServer && unique
-                    && manager.ConnectedClientsIds.Count<capacity;
+                    && NetworkFpsActor.All.Count<capacity;
                 response.Approved=allowed;
                 response.CreatePlayerObject=allowed;
                 if(allowed)RejoinState.RememberMember(client,token,primary);
@@ -363,7 +365,7 @@ namespace SaltLine
                 status="对局初始化超时，请重试";
                 yield break;
             }
-            NetworkRound.Instance.ConfigureHost(mapIndex,roomMinutes*60,roomKillTarget,roomMode);
+            NetworkRound.Instance.ConfigureHost(mapIndex,roomMinutes*60,roomKillTarget,roomMode,roomWeaponRule);
             hostReady=online;
             if(!online)
             {
@@ -492,7 +494,6 @@ namespace SaltLine
         void StartOnlineMatch()
         {
             if(!manager.IsHost || Practice)return;
-            if(manager.ConnectedClientsIds.Count<2){status="至少需要两名已连接的玩家";return;}
             NetworkRound.Instance?.StartMatch();
             StartCoroutine(Post($"/v1/rooms/{roomCode}/start",new TokenRequest{token=roomToken},reply=>
             {if(reply==null||!reply.ok)status="大厅开局状态同步失败";}));
@@ -505,9 +506,11 @@ namespace SaltLine
                 if(manager.IsHost)
                 {
                     var connected=new List<string>(capacity);
+                    var bots=new List<LobbyBot>();
+                    foreach(var actor in NetworkFpsActor.All)if(actor.IsSpawned && actor.IsBot)bots.Add(new LobbyBot{id=actor.ActorId.ToString(),name=actor.DisplayCallsign});
                     foreach(ulong client in manager.ConnectedClientsIds)
                         if(RejoinState.TryGetToken(client,out string token))connected.Add(token);
-                    request=new HostHeartbeat{token=roomToken,connected=connected.ToArray(),probePort=hostProbe==null?0:GamePort+1,ready=hostReady};
+                    request=new HostHeartbeat{token=roomToken,bots=bots.ToArray(),connected=connected.ToArray(),probePort=hostProbe==null?0:GamePort+1,ready=hostReady};
                 }
                 yield return Post($"/v1/rooms/{roomCode}/heartbeat",request,reply=>
                 {
@@ -858,7 +861,7 @@ namespace SaltLine
                     {
                         scores="平局";
                         foreach(var actor in NetworkFpsActor.All)
-                            if(actor.IsSpawned && (int)actor.OwnerClientId==round.Winner.Value)
+                            if(actor.IsSpawned && (int)actor.ActorId==round.Winner.Value)
                                 scores=actor.DisplayCallsign+" 获胜";
                     }
                     else scores=round.WinningTeam.Value<0?"平局":round.WinningTeam.Value==0?"蓝方获胜":"橙方获胜";
@@ -1191,7 +1194,7 @@ namespace SaltLine
 
         NetworkFpsActor FindLocal()
         {
-            foreach(var p in NetworkFpsActor.All)if(p!=null&&p.IsSpawned&&p.IsOwner)return p;
+            foreach(var p in NetworkFpsActor.All)if(p!=null&&p.IsSpawned&&p.IsLocalPlayer)return p;
             return null;
         }
     }

@@ -292,7 +292,7 @@ namespace SaltLine
         static string RoomState(RoomRecord room) =>
             Arenas.IndexOf(room.map) < 0 || room.protocol != NetworkProtocol ? "版本不兼容" :
             room.players >= room.capacity || room.full ? "已满" :
-            room.phase != "lobby" ? "对局中" : "等待加入";
+            room.phase != "lobby" ? "对局中 · 可加入" : "等待加入";
 
         bool DrawRoomRow(Rect rect, RoomRecord room, bool selected)
         {
@@ -357,7 +357,7 @@ namespace SaltLine
             float button = (inner - 8) / 2;
             if (GUI.Button(new Rect(x, rect.yMax - 63, button, 49), "创建房间", quietStyle)) creatingRoom = true;
             bool enabled = GUI.enabled;
-            GUI.enabled = enabled && room != null && RoomState(room) == "等待加入";
+            GUI.enabled = enabled && room != null && (RoomState(room) == "等待加入" || RoomState(room) == "对局中 · 可加入");
             if (GUI.Button(new Rect(x + button + 8, rect.yMax - 63, button, 49), "加入房间", GUI.enabled ? primaryStyle : quietStyle))
                 JoinRoom(room.code);
             GUI.enabled = enabled;
@@ -395,7 +395,7 @@ namespace SaltLine
         void DrawRoomDialog(float w, float h)
         {
             float width = Mathf.Min(w - 48, creatingRoom ? 860 : 520);
-            var rect = new Rect((w - width) * .5f, 106, width, creatingRoom ? 594 : 316);
+            var rect = new Rect((w - width) * .5f, creatingRoom?70:106, width, creatingRoom ? 638 : 316);
             PanelFrame(rect, Panel, Edge);
             Fill(new Rect(rect.x, rect.y, width, 2), Accent);
             float x = rect.x + 22, y = rect.y + 16, inner = width - 44;
@@ -450,6 +450,7 @@ namespace SaltLine
             GUI.Label(new Rect(x,y+417,88,36),"模式",captionStyle);
             if(GUI.Button(new Rect(x+92,y+417,(inner-100)*.5f,36),"阵营作战",roomMode==0?primaryStyle:quietStyle))roomMode=0;
             if(GUI.Button(new Rect(x+100+(inner-100)*.5f,y+417,(inner-100)*.5f,36),"个人乱斗",roomMode==1?primaryStyle:quietStyle))roomMode=1;
+            if(GUI.Button(new Rect(x,y+459,inner,36),"玩法  "+new[]{"标准","刀战","狙击战"}[roomWeaponRule],quietStyle))roomWeaponRule=(roomWeaponRule+1)%3;
             if (GUI.Button(new Rect(x, rect.yMax - 69, inner, 49), "创建房间", primaryStyle))
             {
                 SavePlayerName();
@@ -498,7 +499,7 @@ namespace SaltLine
             GUI.Label(new Rect(40, 20, 240, 46), "准备房间", sectionStyle);
             if (GUI.Button(new Rect(w - 135, 17, 111, 46), "离开房间", quietStyle)) LeaveGame();
             float width = Mathf.Min(w - 48, 496);
-            var panel = new Rect(24, h - 362, width, 338);
+            var panel = new Rect(24, h - 406, width, 382);
             PanelFrame(panel, Panel, Edge);
             Fill(new Rect(panel.x, panel.y, 3, panel.height), Accent);
             float x = panel.x + 19, y = panel.y + 17;
@@ -519,20 +520,21 @@ namespace SaltLine
                 float half=(width-46)*.5f;
                 if(GUI.Button(new Rect(x,y+153,half,36),"阵营作战",!rules.FreeForAll?primaryStyle:quietStyle))rules.SetHostMode(0);
                 if(GUI.Button(new Rect(x+half+8,y+153,half,36),"个人乱斗",rules.FreeForAll?primaryStyle:quietStyle))rules.SetHostMode(1);
+                if(GUI.Button(new Rect(x,y+195,width-38,36),"玩法  "+rules.RuleName,quietStyle))rules.SetHostWeaponRule((rules.WeaponRule.Value+1)%3);
                 GUI.enabled=enabled;
             }
             if (manager.IsHost)
             {
                 bool wasEnabled = GUI.enabled;
-                GUI.enabled = wasEnabled && players >= 2;
-                if (GUI.Button(new Rect(x, y + 201, width - 38, 48), "开始对局", primaryStyle)) StartOnlineMatch();
+                GUI.enabled = wasEnabled && players >= 1;
+                if (GUI.Button(new Rect(x, y + 245, width - 38, 48), "开始对局", primaryStyle)) StartOnlineMatch();
                 GUI.enabled = wasEnabled;
             }
-            else GUI.Label(new Rect(x, y + 203, width - 38, 44), "等待房主开始", sectionStyle);
+            else GUI.Label(new Rect(x, y + 247, width - 38, 44), "等待房主开始", sectionStyle);
             if(rules!=null && rules.IsSpawned)
-                GUI.Label(new Rect(x,y+251,width-38,26),$"时长 {rules.DurationSeconds.Value/60} 分钟 · 击杀目标 {rules.KillTarget.Value}",captionStyle);
+                GUI.Label(new Rect(x,y+295,width-38,26),$"时长 {rules.DurationSeconds.Value/60} 分钟 · 击杀目标 {rules.KillTarget.Value}",captionStyle);
             if(status=="房间码已复制")
-                GUI.Label(new Rect(x,y+282,width-38,26),status,captionStyle);
+                GUI.Label(new Rect(x,y+326,width-38,26),status,captionStyle);
         }
 
         void DrawSettingsPanel(float w, float h)

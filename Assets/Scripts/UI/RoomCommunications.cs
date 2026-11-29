@@ -23,7 +23,7 @@ namespace SaltLine
         void Update()
         {
             local=null;
-            foreach(var actor in NetworkFpsActor.All)if(actor.IsSpawned && actor.IsOwner){local=actor;break;}
+            foreach(var actor in NetworkFpsActor.All)if(actor.IsSpawned && actor.IsLocalPlayer){local=actor;break;}
             if(local==null)
             {
                 if(wasConnected){messages.Clear();muted.Clear();Visible=false;StopMic();}
@@ -79,7 +79,7 @@ namespace SaltLine
                 if(GUILayout.Button("发送",GUILayout.Height(36)) && text.Trim().Length>0){local.SendChat(text,team);text="";scroll.y=float.MaxValue;}
                 if(notice.Length>0)GUILayout.Label(notice);
                 foreach(var actor in NetworkFpsActor.All)
-                    if(actor!=local && actor.IsSpawned)
+                    if(actor!=local && actor.IsSpawned && !actor.IsBot)
                     {
                         bool off=GUILayout.Toggle(muted.Contains(actor.OwnerClientId),"静音 "+actor.DisplayCallsign);
                         if(off)muted.Add(actor.OwnerClientId);else muted.Remove(actor.OwnerClientId);

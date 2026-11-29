@@ -129,13 +129,13 @@ export function createCoordinator({
         (includeUnavailable || (r.protocol===0 && r.phase==='lobby' && r.members.size<r.capacity)));
       return json(res,200,{ok:true,rooms:published.map(r=>{
         const hostName=r.members.get(r.hostId).name;
-        const result={code:r.code,map:r.map,players:r.members.size,capacity:r.capacity,phase:r.phase,
-          hostName,full:r.members.size>=r.capacity};
+        const result={code:r.code,map:r.map,players:r.members.size+(r.bots?.length||0),capacity:r.capacity,phase:r.phase,
+          hostName,full:r.members.size+(r.bots?.length||0)>=r.capacity};
         if(r.protocol>0)result.protocol=r.protocol;
         if(r.confirmRoster)
         {
           result.roster=[...r.members.values()].filter(m=>m.confirmed)
-            .map(m=>({name:m.name,host:m.id===r.hostId}));
+            .map(m=>({name:m.name,host:m.id===r.hostId})).concat((r.bots||[]).map(m=>({name:m.name,host:false})));
           result.players=result.roster.length;
         }
         return result;
@@ -186,8 +186,8 @@ export function createCoordinator({
     {
       if(protocolVersion(b.protocol)!==r.protocol)return routeError(res,409,'incompatible version');
       if(r.phase==='preparing')return routeError(res,409,'room preparing');
-      if(r.phase!=='lobby')return routeError(res,409,'round already started; resume only');
-      if(r.members.size>=r.capacity)return routeError(res,409,'room full');
+      if(r.phase!=='lobby' && r.phase!=='live')return routeError(res,409,'room unavailable');
+      if(r.members.size+(r.bots?.length||0)>=r.capacity)return routeError(res,409,'room full');
       const m={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now()};
       if(r.overlay) {
         const assigned=new Set([...r.members.values()].map(member=>member.overlayAddress));
@@ -222,6 +222,12 @@ export function createCoordinator({
       if(m.id===r.hostId)
       {
         r.hostSeen=m.seen;
+        if(Array.isArray(b.bots)) {
+          const ids=new Set();
+          r.bots=b.bots.slice(0,Math.max(0,r.capacity-r.members.size)).filter(bot=>
+            bot && typeof bot.id==='string' && /^\d{1,10}$/.test(bot.id) && !ids.has(bot.id) && ids.add(bot.id))
+            .map(bot=>({id:bot.id,name:cleanName(bot.name)}));
+        }
         if(r.protocol===8 && r.phase==='preparing' && b.ready===true)r.phase='lobby';
         if(Number.isInteger(b.probePort) && b.probePort===r.port+1 && b.probePort<=65535)
           r.probePort=b.probePort;
@@ -229,7 +235,7 @@ export function createCoordinator({
           for(const member of r.members.values())
             member.confirmed=member.id===r.hostId || b.connected.some(value=>safeEqual(member.token,value));
       }
-      return json(res,200,{ok:true,players:r.confirmRoster?[...r.members.values()].filter(member=>member.confirmed).length:r.members.size,phase:r.phase});
+      return json(res,200,{ok:true,players:(r.confirmRoster?[...r.members.values()].filter(member=>member.confirmed).length:r.members.size)+(r.bots?.length||0),phase:r.phase});
     }
     if(act==='leave')
     {
@@ -248,7 +254,6 @@ export function createCoordinator({
     if(act==='start')
     {
       if(m.id!==r.hostId)return routeError(res,403,'host only');
-      if(r.members.size<2)return routeError(res,409,'requires two players');
       r.phase='live';return json(res,200,{ok:true,phase:r.phase});
     }
   });

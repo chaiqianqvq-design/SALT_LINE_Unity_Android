@@ -46,7 +46,7 @@ namespace SaltLine
         private int lastKillTick=-10000, killChain;
         public NetworkVariable<FixedString64Bytes> Callsign = new NetworkVariable<FixedString64Bytes>(
             default,NetworkVariableReadPermission.Everyone,NetworkVariableWritePermission.Owner);
-        public string DisplayCallsign => HasAdminName.Value?AdminName.Value.ToString():Callsign.Value.IsEmpty?$"玩家 {OwnerClientId+1}":Callsign.Value.ToString();
+        public string DisplayCallsign => HasAdminName.Value?AdminName.Value.ToString():Callsign.Value.IsEmpty?$"玩家 {ActorId+1}":Callsign.Value.ToString();
         private readonly ViewWeapon[] viewWeapons=new ViewWeapon[Weapons.Count];
         private int shownWeapon=-1, heldWeapon=-1;
         private Transform rightHand,leftHand,worldItem;
@@ -113,7 +113,7 @@ namespace SaltLine
                 if(characterAnimation!=null)
                 {
                     characterAnimation.playAutomatically=false;
-                    if(IsOwner)characterAnimation.cullingType=AnimationCullingType.AlwaysAnimate;
+                    if(IsLocalPlayer)characterAnimation.cullingType=AnimationCullingType.AlwaysAnimate;
                     characterAnimation.wrapMode=WrapMode.Loop;
                     foreach(AnimationState clip in characterAnimation)
                         clip.wrapMode=clip.name.EndsWith("_shoot")||clip.name.EndsWith("_reload")||
@@ -135,8 +135,9 @@ namespace SaltLine
         }
         public override void OnNetworkSpawn()
         {
+            if(IsServer && pendingBot){Bot.Value=true;BotDifficulty.Value=pendingDifficulty;HasAdminName.Value=true;AdminName.Value=new FixedString64Bytes(pendingName);}
             all.Add(this);
-            if(IsOwner)
+            if(IsLocalPlayer)
             {
                 string label=PlayerPrefs.GetString("lobbyPlayerNameV2","").Trim()
                     .Replace("<","").Replace(">","").Replace("\n","").Replace("\r","");
@@ -158,17 +159,18 @@ namespace SaltLine
             if(IsServer)
             {
                 SpawnPoint sp=SelectSpawn();
-                State=PlayerState.Spawn(sp,IsOwner?GameSettings.PrimaryWeapon:RejoinState.PrimaryFor(OwnerClientId));
-                if(RejoinState.TryResume(OwnerClientId,out var previous)) State=previous;
+                State=PlayerState.Spawn(sp,IsBot?BotPrimary():IsLocalPlayer?GameSettings.PrimaryWeapon:RejoinState.PrimaryFor(OwnerClientId));
+                if(!IsBot && RejoinState.TryResume(OwnerClientId,out var previous)) State=previous;
+                var loadout=State;NetworkRound.Instance?.ApplyLoadout(ref loadout);State=loadout;
                 predicted=State;
-                if(IsOwner) {localYaw=State.yaw;localPitch=State.pitch;}
+                if(IsLocalPlayer) {localYaw=State.yaw;localPitch=State.pitch;}
             }
-            if(!IsOwner)ConfigureBodyShadows(visual,false);
-            if(IsOwner)
+            if(!IsLocalPlayer)ConfigureBodyShadows(visual,false);
+            if(IsLocalPlayer)
             {
                 if(!IsServer)
                 {
-                    var spawn=WorldFactory.Instance.Arena.spawns[(int)(OwnerClientId%8)];
+                    var spawn=WorldFactory.Instance.Arena.spawns[(int)(ActorId%8)];
                     predicted=PlayerState.Spawn(spawn,GameSettings.PrimaryWeapon);
                     localYaw=predicted.yaw;
                 }
@@ -211,11 +213,11 @@ namespace SaltLine
         }
         public override void OnNetworkDespawn()
         {
-            if(IsServer && (State.hp>0 || State.respawnAt>0))RejoinState.Save(OwnerClientId,State);
+            if(IsServer && !IsBot && (State.hp>0 || State.respawnAt>0))RejoinState.Save(OwnerClientId,State);
             Team.OnValueChanged-=TeamChanged;
             DisposeDeveloper();
             all.Remove(this);
-            if(IsOwner)
+            if(IsLocalPlayer)
             {
                 MobileInput.Deactivate();
                 var menuCamera=GameObject.Find("MenuCamera");
@@ -226,7 +228,7 @@ namespace SaltLine
         {
             RestoreUpperPose();
             if(!IsSpawned || WorldFactory.Instance==null || WorldFactory.Instance.Arena==null) return;
-            if(IsOwner)
+            if(IsLocalPlayer)
             {
                 if(viewCam==null) return;
                 PlayerState current=IsServer?State:predicted;
@@ -565,7 +567,7 @@ namespace SaltLine
             }
             if(spec.Melee)CenterItemOnGrip(item,worldItem,true);
             else AlignWorldFirearm(item,spec);
-            ConfigureBodyShadows(item,IsOwner);
+            ConfigureBodyShadows(item,IsLocalPlayer);
             var motion=item.GetComponentInChildren<Animation>();
             if(motion!=null)motion.playAutomatically=false;
         }
@@ -715,7 +717,8 @@ namespace SaltLine
         {
             if(!IsSpawned || WorldFactory.Instance==null || WorldFactory.Instance.Arena==null) return;
             bool active=NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==1;
-            if(IsOwner && active && (IsServer?State:predicted).hp>0)
+            if(IsServer && active && IsBot && State.hp>0)serverInputs.Add(BuildBotInput());
+            if(IsLocalPlayer && active && (IsServer?State:predicted).hp>0)
             {
                 PlayerInput input=MobileInput.GetMovement(++nextSequence,localYaw,Mathf.Clamp(localPitch-viewLift*Mathf.Deg2Rad,-1.49f,1.49f));
                 if(!input.IsValid()) return;
@@ -765,7 +768,7 @@ namespace SaltLine
                         SimulateServer(input);
                         Vector3 displacement=State.pos-previous;
                         float speed=new Vector2(displacement.x,displacement.z).magnitude*Rulebook.TickRate;
-                        if(IsOwner)simulationSpeed=speed;
+                        if(IsLocalPlayer)simulationSpeed=speed;
                         ProcessWeapon(input,tick,speed);
                     }
                 }
@@ -792,7 +795,7 @@ namespace SaltLine
         {
             if(IsServer) return;
             State=snapshot;
-            if(!IsOwner)
+            if(!IsLocalPlayer)
             {
                 if(snapshot.tick<=lastSnapshotTick) return;
                 lastSnapshotTick=snapshot.tick;
@@ -815,6 +818,7 @@ namespace SaltLine
         private void ProcessWeapon(PlayerInput input,int tick,float speed)
         {
             PlayerState s=State;
+            NetworkRound.Instance?.ApplyLoadout(ref s);
             var spec=Weapons.Get(s.weapon);
             if(s.reloadUntil>0 && tick>=s.reloadUntil)
             {
@@ -905,7 +909,7 @@ namespace SaltLine
                 float elapsed=Mathf.Max(0,tick-lastShotTick)/(float)Rulebook.TickRate;
                 shotBloom=Mathf.MoveTowards(shotBloom,0f,elapsed*BloomRecoveryPerSecond);
                 float angle=SpreadAngle(gun,shooter,aim,speed,shotBloom);
-                uint seed=unchecked((uint)tick*0x9e3779b9u^(uint)OwnerClientId*0x85ebca6bu^shooter.weapon);
+                uint seed=unchecked((uint)tick*0x9e3779b9u^(uint)ActorId*0x85ebca6bu^shooter.weapon);
                 dir=ApplySpread(dir,angle,seed);
                 shotBloom=Mathf.Clamp01(shotBloom+.36f);
                 lastShotTick=tick;
@@ -947,7 +951,7 @@ namespace SaltLine
             amount=Mathf.RoundToInt(amount*attacker.DamagePercent.Value/100f);
             if(amount<=0)return;
             p.hp=(byte)Mathf.Max(0,p.hp-amount);
-            DamageFeedbackRpc(new FixedString64Bytes(attacker.DisplayCallsign),attacker.OwnerClientId);
+            DamageFeedbackRpc(new FixedString64Bytes(attacker.DisplayCallsign),attacker.ActorId);
             if(p.hp==0)
             {
                 p.deaths++;p.respawnAt=tick+Rulebook.TickRate*5;p.reloadUntil=0;
@@ -955,7 +959,7 @@ namespace SaltLine
                 killChain=0;
                 attacker.killChain=tick-attacker.lastKillTick<=Rulebook.TickRate*6?attacker.killChain+1:1;
                 attacker.lastKillTick=tick;
-                attacker.KillConfirmedRpc(new FixedString64Bytes(DisplayCallsign),OwnerClientId,headshot,attacker.killChain,a.weapon);
+                attacker.KillConfirmedRpc(new FixedString64Bytes(DisplayCallsign),ActorId,headshot,attacker.killChain,a.weapon);
                 NetworkRound.Instance?.RecordKill(attacker);
             }
             State=p;
@@ -963,7 +967,7 @@ namespace SaltLine
         [Rpc(SendTo.ClientsAndHost)]
         private void DamageFeedbackRpc(FixedString64Bytes attacker,ulong attackerId)
         {
-            if(!IsOwner)return;
+            if(!IsLocalPlayer)return;
             DamageFlashUntil=Time.unscaledTime+.28f;
             LastAttackerName=attacker.IsEmpty?$"玩家 {attackerId+1}":attacker.ToString();
         }
@@ -971,7 +975,7 @@ namespace SaltLine
         private void KillConfirmedRpc(FixedString64Bytes victim,ulong victimId,bool headshot,int chain,byte weapon)
         {
             string victimName=victim.IsEmpty?$"玩家 {victimId+1}":victim.ToString();
-            CombatFeedback.Record(DisplayCallsign,victimName,weapon,headshot,IsOwner,chain);
+            CombatFeedback.Record(DisplayCallsign,victimName,weapon,headshot,IsLocalPlayer,chain);
         }
 
         void PredictLocalShot(PlayerInput input)
@@ -1021,7 +1025,7 @@ namespace SaltLine
         {
             var spec=Weapons.Get(weapon);
             remoteShotUntil=Time.time+(spec.Melee?.31f:.16f);
-            if(IsOwner)
+            if(IsLocalPlayer)
             {
                 if(hit>=2)
                 {
@@ -1031,12 +1035,12 @@ namespace SaltLine
                 if(!locallyPresentedShots.Contains(sequence))PlayLocalAttack(weapon);
 
             }
-            if(spec.Melee && !(IsOwner && locallyPresentedShots.Contains(sequence)))CombatAudio.Play(CombatAudio.Cue.Swing,from,IsOwner);
+            if(spec.Melee && !(IsLocalPlayer && locallyPresentedShots.Contains(sequence)))CombatAudio.Play(CombatAudio.Cue.Swing,from,IsLocalPlayer);
             if(!spec.Melee)
             {
                 var direction=(to-from).normalized;
                 Vector3 muzzle=from+direction*Mathf.Min(.55f,(to-from).magnitude*.4f);
-                if(IsOwner && shownWeapon==weapon && viewWeapons[weapon] is ViewWeapon view)
+                if(IsLocalPlayer && shownWeapon==weapon && viewWeapons[weapon] is ViewWeapon view)
                 {
                     Vector3 candidate=view.Model.transform.TransformPoint(
                         new Vector3(view.Bounds.center.x,view.Bounds.center.y,view.Bounds.max.z));
@@ -1047,13 +1051,13 @@ namespace SaltLine
                         muzzle=candidate;
                 }
                 ShotVfx.Spawn(muzzle,to,hit==1,spec.Kind,++displayedShotCount);
-                if(!(IsOwner && locallyPresentedShots.Contains(sequence)))
-                    CombatAudio.Play(CombatAudio.Cue.Shot,muzzle,IsOwner,weapon);
+                if(!(IsLocalPlayer && locallyPresentedShots.Contains(sequence)))
+                    CombatAudio.Play(CombatAudio.Cue.Shot,muzzle,IsLocalPlayer,weapon);
             }
         }
         public void ChooseRespawnPrimary(byte primary)
         {
-            if(!IsSpawned || !IsOwner || State.hp!=0 || State.respawnAt<=0 ||
+            if(!IsSpawned || !IsLocalPlayer || State.hp!=0 || State.respawnAt<=0 ||
                 !Weapons.IsPrimary(primary))return;
             if(IsServer)ApplyRespawnPrimary(primary);
             else SelectRespawnPrimaryRpc(primary);
@@ -1078,7 +1082,7 @@ namespace SaltLine
         SpawnPoint SelectSpawn()
         {
             var points=WorldFactory.Instance.Arena.spawns;
-            int start=(int)(OwnerClientId%(ulong)points.Length),chosen=start;
+            int start=(int)(ActorId%(ulong)points.Length),chosen=start;
             float best=-1f;
             for(int offset=0;offset<points.Length;offset++)
             {
@@ -1101,7 +1105,8 @@ namespace SaltLine
         {
             PlayerState s=State;
             SpawnPoint spawn=SelectSpawn();
-            var fresh=PlayerState.Spawn(spawn,s.primary);
+            var fresh=PlayerState.Spawn(spawn,IsBot?BotPrimary():s.primary);
+            NetworkRound.Instance?.ApplyLoadout(ref fresh);
             fresh.kills=s.kills;fresh.deaths=s.deaths;
             State=fresh;serverInputs.Clear();lastInput=default;
             shotBloom=0f;
@@ -1110,7 +1115,8 @@ namespace SaltLine
         {
             if(!IsServer) return;
             SpawnPoint sp=SelectSpawn();
-            State=PlayerState.Spawn(sp,State.primary);serverInputs.Clear();lastInput=default;
+            var initial=PlayerState.Spawn(sp,IsBot?BotPrimary():State.primary);
+            NetworkRound.Instance?.ApplyLoadout(ref initial);State=initial;serverInputs.Clear();lastInput=default;
             killChain=0;lastKillTick=-10000;
             lastAcceptedSequence=0;lastAppliedSequence=0;
             shotBloom=0f;
@@ -1119,7 +1125,7 @@ namespace SaltLine
         [Rpc(SendTo.ClientsAndHost)]
         private void ResetInputSequenceRpc()
         {
-            if(!IsOwner)return;
+            if(!IsLocalPlayer)return;
             pending.Clear();nextSequence=0;
             locallyPresentedShots.Clear();unconfirmedShots.Clear();nextPredictedShot=0;
             predicted=State;
