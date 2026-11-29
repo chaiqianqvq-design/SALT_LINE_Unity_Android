@@ -12,18 +12,25 @@ namespace SaltLine
         int level,botLevel=1,requestId;
         bool checkedSession,busy,canAddBot,statsAllowed,statsForced,statsLocal;
         float retryAt,lastOk,latency;
-        bool connectionDelayed,showFps,botControls;
+        bool connectionDelayed,showFps;
         int selectedTab;
         float sampledFps;
         Vector2 scroll;
         bool StatsActive=>!connectionDelayed&&level>0&&statsAllowed&&statsLocal;
         Rect window;
+        NetworkFpsActor selected;
+        byte options;
+        bool classicTraining;
+        string model="",targetName="",targetModel="";
+        Vector2 modelScroll;
+        string[] localModels=System.Array.Empty<string>();
+        ulong? targetId;
+        int targetWeapon,targetDamage=100;
 
         void Awake()
         {
             statsLocal=PlayerPrefs.GetInt("saltline.access.showLatency",1)==1;
             showFps=PlayerPrefs.GetInt("saltline.access.showFps",0)==1;
-            botControls=PlayerPrefs.GetInt("saltline.access.botControls",1)==1;
         }
         static void Remember(string key,bool value)
         {
@@ -42,7 +49,8 @@ namespace SaltLine
             level=reply.level;canAddBot=reply.canAddBot;statsAllowed=reply.netStats;
             if(reply.forceStats&&!statsForced)statsLocal=true;
             statsForced=reply.forceStats;
-            if(level<2)selectedTab=0;
+            classicTraining=reply.classicTraining;
+            if(level<2){selectedTab=0;targetId=null;}
             else if(previous!=2)selectedTab=1;
         }
 
@@ -69,6 +77,15 @@ namespace SaltLine
         {
             var game=GameLauncher.Instance;
             ApplyFeatures(game);
+            NetworkFpsActor local=null;
+            foreach(var actor in NetworkFpsActor.All)
+                if(actor.IsLocalPlayer&&actor.IsSpawned&&!actor.IsBot){local=actor;break;}
+            if(selected!=local)
+            {
+                selected=local;options=0;model=local!=null?local.DeveloperModel.Value.ToString():"";
+                targetId=null;localModels=System.Array.Empty<string>();
+            }
+            if(local!=null&&!local.DeveloperAuthorized.Value)options=0;
             string current=game==null?"":game.AuthorizationRoom;
             if(current!=activeRoom)
             {
@@ -76,14 +93,15 @@ namespace SaltLine
             }
             if(current.Length==0)return;
             if(!checkedSession){session=game.LoadRoomAuthorization();checkedSession=true;}
-            if(!Application.isFocused)return;
+            var manager=Unity.Netcode.NetworkManager.Singleton;
+            if(!Application.isFocused&&(manager==null||!manager.IsHost))return;
             if(level>0 && Time.unscaledTime-lastOk>18f && !connectionDelayed)
             {connectionDelayed=true;accessStatus="授权同步暂时中断 正在重试";}
             if(busy || Time.unscaledTime<retryAt)return;
             busy=true;
             int id=++requestId;
             float started=Time.unscaledTime;
-            game.SyncRoomAuthorization(session,ack,Visible,level,StatsActive,canAddBot&&botControls,reply=>{
+            game.SyncRoomAuthorization(session,ack,Visible,level,StatsActive,canAddBot&&level==2&&selectedTab==1&&Visible,reply=>{
                 if(id!=requestId)return;
                 busy=false;retryAt=Time.unscaledTime+1.8f;
                 if(reply==null||!reply.ok)
@@ -106,6 +124,7 @@ namespace SaltLine
         void ClearAccess()
         {
             level=0;canAddBot=false;statsAllowed=false;statsForced=false;selectedTab=0;
+            options=0;classicTraining=false;targetId=null;
         }
         void Request(bool redeem,bool bot)
         {
@@ -141,6 +160,8 @@ namespace SaltLine
         {
             if(StatsActive)GUI.Box(new Rect(12,12,146,28),"授权延迟  "+Mathf.RoundToInt(latency)+" ms");
             if(level>0&&showFps)GUI.Box(new Rect(12,StatsActive?44:12,112,28),"帧率  "+Mathf.RoundToInt(sampledFps));
+            if(classicTraining&&selected!=null&&selected.DeveloperAuthorized.Value&&
+                (selected.DeveloperFlags.Value&1)!=0)DrawActors();
             if(!Visible)return;
             var previous=GUI.matrix;
             int depth=GUI.depth;GUI.depth=-100;
@@ -169,10 +190,10 @@ namespace SaltLine
                 }
                 else
                 {
-                    if(level==2)selectedTab=GUILayout.Toolbar(selectedTab,new[]{"一级 · 个人设置","二级 · 训练房"},GUILayout.Height(35));
+                    if(level==2)selectedTab=GUILayout.Toolbar(selectedTab,new[]{"一级功能","玩家管理"},GUILayout.Height(35));
                     scroll=GUILayout.BeginScrollView(scroll,false,false);
-                    if(selectedTab==1)DrawTraining();
-                    else DrawPreferences();
+                    if(selectedTab==1)DrawPlayerManagement();
+                    else DrawClassicMenu();
                     GUILayout.EndScrollView();
                 }
             }
@@ -181,32 +202,107 @@ namespace SaltLine
             GUI.DragWindow(new Rect(0,0,window.width,28));
         }
 
-        void DrawPreferences()
+        void DrawClassicMenu()
         {
-            bool old=GUI.enabled;GUI.enabled=old&&statsAllowed&&!connectionDelayed;
-            bool newStats=GUILayout.Toggle(statsLocal,"显示授权延迟",GUILayout.Height(32));
-            GUI.enabled=old;
-            if(newStats!=statsLocal){statsLocal=newStats;Remember("showLatency",newStats);}
-            if(!statsAllowed&&!connectionDelayed)GUILayout.Label("后台已暂停延迟显示");
-            bool newFps=GUILayout.Toggle(showFps,"显示实时帧率",GUILayout.Height(32));
-            if(newFps!=showFps){showFps=newFps;Remember("showFps",newFps);}
-            GUILayout.Label("帧率上限："+GameSettings.Fps);
+            if(selected==null || !selected.DeveloperAuthorized.Value||connectionDelayed)
+            {GUILayout.Label("等待房主同步授权");return;}
+            bool enabled=GUI.enabled;
+            GUI.enabled=enabled&&classicTraining;
+            byte before=options;
+            Toggle("绘制",1);Toggle("自瞄",2);Toggle("子弹追踪",4);Toggle("自由飞行",8);
+            GUI.enabled=enabled;
+            if(!classicTraining)GUILayout.Label("对战辅助仅限私密测试房");
+            if(before!=options)selected.SetDeveloperOptions(options,selected.DeveloperModel.Value.ToString());
+            GUILayout.Space(12);
+            GUILayout.Label("人物模型");
+            if(GUILayout.Button("本地模型"))
+            {
+                try{localModels=RuntimeModels.Files();}catch(System.Exception){AccessFailed("无法读取模型目录");}
+            }
+            modelScroll=GUILayout.BeginScrollView(modelScroll,GUILayout.Height(localModels.Length>0?88:1));
+            foreach(var file in localModels)
+                if(GUILayout.Button(System.IO.Path.GetFileName(file)))selected.UploadModel(System.IO.Path.GetFileName(file));
+            GUILayout.EndScrollView();
+            model=GUILayout.TextField(model,96,GUILayout.Height(32));
             GUILayout.BeginHorizontal();
-            foreach(int fps in GameSettings.FrameRateOptions)
-                if(GUILayout.Button(fps.ToString(),GUILayout.Height(32))&&GameSettings.Fps!=fps)GameSettings.Fps=fps;
+            if(GUILayout.Button("SAS"))SetModel("Models/Loadout/ct-sas");
+            if(GUILayout.Button("Phoenix"))SetModel("Models/Loadout/t-phoenix");
             GUILayout.EndHorizontal();
-            GUILayout.Label("画面分辨率："+GameSettings.Resolution);
             GUILayout.BeginHorizontal();
-            foreach(int res in GameSettings.ResolutionOptions)
-                if(GUILayout.Button(res.ToString(),GUILayout.Height(32))&&GameSettings.Resolution!=res)GameSettings.Resolution=res;
+            if(GUILayout.Button("应用"))SetModel(model);
+            if(GUILayout.Button("还原"))SetModel("");
             GUILayout.EndHorizontal();
         }
 
+        void DrawPlayerManagement()
+        {
+            if(selected==null || !selected.DeveloperAdmin.Value||connectionDelayed)
+            {GUILayout.Label("等待房主同步二级授权");return;}
+            GUILayout.Label("玩家管理");
+            bool targetPresent=false;
+            foreach(var actor in NetworkFpsActor.All)
+            {
+                if(!actor.IsSpawned)continue;
+                if(targetId==actor.ActorId)targetPresent=true;
+                if(GUILayout.Button((targetId==actor.ActorId?"选中  ":"")+actor.DisplayCallsign))
+                {
+                    targetId=actor.ActorId;targetPresent=true;targetName=actor.DisplayCallsign;
+                    targetModel=actor.DeveloperModel.Value.ToString();
+                    targetWeapon=actor.State.weapon;targetDamage=actor.DamagePercent.Value;
+                }
+            }
+            if(targetPresent&&targetId.HasValue)
+            {
+                GUILayout.Label("名称");targetName=GUILayout.TextField(targetName,18);
+                GUILayout.Label("模型");targetModel=GUILayout.TextField(targetModel,96);
+                GUILayout.BeginHorizontal();
+                if(GUILayout.Button("SAS"))targetModel="Models/Loadout/ct-sas";
+                if(GUILayout.Button("Phoenix"))targetModel="Models/Loadout/t-phoenix";
+                GUILayout.EndHorizontal();
+                GUILayout.Label("武器");
+                if(GUILayout.Button(Weapons.Get(targetWeapon).Name))targetWeapon=(targetWeapon+1)%Weapons.Count;
+                GUILayout.Label("伤害倍率 "+targetDamage+"%");
+                targetDamage=Mathf.RoundToInt(GUILayout.HorizontalSlider(targetDamage,0,500));
+                GUILayout.BeginHorizontal();
+                if(GUILayout.Button("应用"))selected.ConfigurePlayer(targetId.Value,targetName,targetModel,targetWeapon,targetDamage);
+                if(GUILayout.Button("恢复默认"))
+                {selected.ConfigurePlayer(targetId.Value,"","",0,100,true);targetId=null;}
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Space(14);
+            DrawTraining();
+        }
+        void Toggle(string name,byte flag)
+        {
+            bool enabled=GUILayout.Toggle((options&flag)!=0,name,GUILayout.Height(34));
+            options=enabled?(byte)(options|flag):(byte)(options&~flag);
+        }
+        void SetModel(string path){model=path;selected.SetDeveloperOptions(options,model);}
+        void DrawActors()
+        {
+            var camera=Camera.main;
+            if(camera==null)return;
+            Color previous=GUI.color;
+            foreach(var actor in NetworkFpsActor.All)
+            {
+                if(actor==selected || !actor.IsSpawned || actor.State.hp==0)continue;
+                Vector3 feet=camera.WorldToScreenPoint(actor.transform.position);
+                Vector3 head=camera.WorldToScreenPoint(actor.transform.position+Vector3.up*(actor.State.crouch?1.27f:1.76f));
+                if(feet.z<=.1f || head.z<=.1f)continue;
+                float height=Mathf.Abs(head.y-feet.y),width=height*.42f;
+                var box=new Rect(feet.x-width*.5f,Screen.height-Mathf.Max(head.y,feet.y),width,height);
+                GUI.color=selected.IsTeammate(actor)?Color.cyan:new Color(1f,.42f,.22f);
+                GUI.DrawTexture(new Rect(box.x,box.y,box.width,2),Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(box.x,box.yMax-2,box.width,2),Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(box.x,box.y,2,box.height),Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(box.xMax-2,box.y,2,box.height),Texture2D.whiteTexture);
+                GUI.Label(new Rect(box.x,box.y-22,180,22),actor.DisplayCallsign+"  "+actor.State.hp+" HP");
+            }
+            GUI.color=previous;
+        }
         void DrawTraining()
         {
-            bool newTools=GUILayout.Toggle(botControls,"显示训练 AI 操作",GUILayout.Height(32));
-            if(newTools!=botControls){botControls=newTools;Remember("botControls",newTools);}
-            if(!botControls)return;
+            GUILayout.Label("添加 AI");
             if(connectionDelayed){GUILayout.Label("等待服务器恢复授权同步");return;}
             var manager=Unity.Netcode.NetworkManager.Singleton;
             if(manager==null||!manager.IsHost){GUILayout.Label("加入他人的房间时 请由房主添加 AI");return;}
@@ -217,7 +313,6 @@ namespace SaltLine
             foreach(var actor in NetworkFpsActor.All)if(actor.IsSpawned)count++;
             GUILayout.Label("房间人数 "+count+" / "+game.RoomCapacity);
             if(count>=game.RoomCapacity){GUILayout.Label("房间已满  留出一个空位才能添加");return;}
-            GUILayout.Label("添加 AI");
             botName=GUILayout.TextField(botName,15,GUILayout.Height(34));
             botLevel=GUILayout.Toolbar(botLevel,new[]{"简单","普通","困难"},GUILayout.Height(34));
             var enabled=GUI.enabled;
