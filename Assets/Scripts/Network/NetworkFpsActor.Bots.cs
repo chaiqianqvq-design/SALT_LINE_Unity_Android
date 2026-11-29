@@ -24,15 +24,25 @@ namespace SaltLine
         [Rpc(SendTo.Server)]
         void AddBotRpc(string name,int difficulty,RpcParams rpc=default)
         {
-            if(rpc.Receive.SenderClientId!=OwnerClientId || !DeveloperAdmin.Value || difficulty<0 || difficulty>2 ||
-                GameLauncher.Instance==null || all.Count>=GameLauncher.Instance.RoomCapacity || name==null)return;
+            if(rpc.Receive.SenderClientId==OwnerClientId && DeveloperAdmin.Value)SpawnBot(name,difficulty);
+        }
+        internal bool SpawnVisibleTestBot(string name,int difficulty)
+        {
+            if(!IsServer || !IsLocalPlayer || !IsSpawned)return false;
+            return SpawnBot("AI "+(name??"").Trim(),difficulty);
+        }
+        bool SpawnBot(string name,int difficulty)
+        {
+            if(!IsServer || difficulty<0 || difficulty>2 || GameLauncher.Instance==null ||
+                all.Count>=GameLauncher.Instance.RoomCapacity || name==null)return false;
             name=name.Trim();
             if(name.Length==0 || name.Length>18 || System.Text.Encoding.UTF8.GetByteCount(name)>60 ||
-                name.IndexOfAny(new[]{'<','>','\n','\r'})>=0)return;
+                name.IndexOfAny(new[]{'<','>','\n','\r'})>=0)return false;
             var go=Instantiate(NetworkManager.NetworkConfig.PlayerPrefab);
             var actor=go.GetComponent<NetworkFpsActor>();
             actor.pendingBot=true;actor.pendingName=name;actor.pendingDifficulty=(byte)difficulty;
             go.GetComponent<NetworkObject>().Spawn();
+            return true;
         }
         System.Collections.IEnumerator AnnouncePlayerJoin()
         {

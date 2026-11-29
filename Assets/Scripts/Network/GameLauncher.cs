@@ -13,7 +13,9 @@ namespace SaltLine
 {
     [Serializable] public class RoomReply
     {
-        public bool ok,relayAvailable;
+        public bool ok,relayAvailable,canAddBot,netStats,forceStats;
+        public int level;
+        public string session,notice;
         public RoomOverlay overlay;
         public string error,code,token,map,hostIp,phase,challenge,punchTicket;
         public int port,capacity,players,punchPort;
@@ -36,7 +38,7 @@ namespace SaltLine
     // Gameplay always runs on the room host, including when packets are relayed.
     public sealed partial class GameLauncher : MonoBehaviour
     {
-        public const int NetworkProtocol=8;
+        public const int NetworkProtocol=9;
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
         private const string CoordinatorIp="156.254.6.107";
@@ -548,6 +550,71 @@ namespace SaltLine
                 refreshAt=Time.unscaledTime+8f;
             }
             roomsLoading=false;
+        }
+        [Serializable] sealed class RoomAuthorizationRequest
+        {
+            public string room,roomToken,session,code,ack;
+            public bool menu,netStats,testBots;
+            public int applied;
+        }
+        public bool CanUseRoomAuthorization => !Practice && roomCode.Length>0 && roomToken.Length>0 && manager!=null && manager.IsListening;
+        public string AuthorizationRoom => CanUseRoomAuthorization ? roomCode+"|"+roomToken : "";
+        static string AuthorizationFile()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            using(var unity=new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using(var activity=unity.GetStatic<AndroidJavaObject>("currentActivity"))
+            using(var folder=activity.Call<AndroidJavaObject>("getNoBackupFilesDir"))
+                return System.IO.Path.Combine(folder.Call<string>("getAbsolutePath"),"saltline-room-authorization");
+#else
+            return System.IO.Path.Combine(Application.persistentDataPath,"saltline-room-authorization");
+#endif
+        }
+        public string LoadRoomAuthorization()
+        {
+            try{
+                string file=AuthorizationFile();
+                if(!System.IO.File.Exists(file) || new System.IO.FileInfo(file).Length>64)return "";
+                return System.IO.File.ReadAllText(file).Trim();
+            }catch{return "";}
+        }
+        public bool SaveRoomAuthorization(string value)
+        {
+            try{
+                if(string.IsNullOrEmpty(value)){System.IO.File.Delete(AuthorizationFile());return true;}
+                if(value.Length!=32)return false;
+                string file=AuthorizationFile(), temp=file+".tmp";
+                System.IO.File.WriteAllText(temp,value,Encoding.ASCII);
+                System.IO.File.Copy(temp,file,true);
+                System.IO.File.Delete(temp);
+                return true;
+            }catch{return false;}
+        }
+        public void CheckRoomAuthorization(string session,string code,bool bot,Action<RoomReply> done)
+        {
+            string current=AuthorizationRoom;
+            if(current.Length==0){done?.Invoke(null);return;}
+            string action=bot?"test-bot":string.IsNullOrEmpty(code)?"status":"redeem";
+            var body=new RoomAuthorizationRequest{room=roomCode,roomToken=roomToken,session=session,code=code};
+            StartCoroutine(Post("/v1/access/"+action,body,reply=>{
+                if(AuthorizationRoom==current)done?.Invoke(reply);else done?.Invoke(null);
+            }));
+        }
+        public void SyncRoomAuthorization(string session,string ack,bool menu,int applied,bool netStats,bool testBots,Action<RoomReply> done)
+        {
+            string current=AuthorizationRoom;
+            if(current.Length==0){done?.Invoke(null);return;}
+            var body=new RoomAuthorizationRequest{room=roomCode,roomToken=roomToken,session=session,ack=ack,menu=menu,applied=applied,netStats=netStats,testBots=testBots};
+            StartCoroutine(Post("/v1/access/presence",body,reply=>{
+                if(AuthorizationRoom==current)done?.Invoke(reply);else done?.Invoke(null);
+            }));
+        }
+        public bool SpawnAuthorizedTestBot(string name,int difficulty)
+        {
+            if(!CanUseRoomAuthorization || !manager.IsHost)return false;
+            foreach(var actor in NetworkFpsActor.All)
+                if(actor.IsLocalPlayer && actor.IsSpawned)return actor.SpawnVisibleTestBot(name,difficulty);
+            return false;
         }
         IEnumerator Post(string path,object body,Action<RoomReply> done)
         {
