@@ -33,7 +33,14 @@ namespace SaltLine
             var actor=go.GetComponent<NetworkFpsActor>();
             actor.pendingBot=true;actor.pendingName=name;actor.pendingDifficulty=(byte)difficulty;
             go.GetComponent<NetworkObject>().Spawn();
-            actor.JoinNoticeRpc(name);
+        }
+        System.Collections.IEnumerator AnnouncePlayerJoin()
+        {
+            yield return null;
+            float until=Time.realtimeSinceStartup+3f;
+            while(IsSpawned && Callsign.Value.IsEmpty && !HasAdminName.Value && Time.realtimeSinceStartup<until)
+                yield return null;
+            if(IsSpawned && IsServer)JoinNoticeRpc(DisplayCallsign);
         }
         [Rpc(SendTo.ClientsAndHost)]
         void JoinNoticeRpc(string name)=>RoomCommunications.ReceiveText("房间",name+" 加入了房间",false);

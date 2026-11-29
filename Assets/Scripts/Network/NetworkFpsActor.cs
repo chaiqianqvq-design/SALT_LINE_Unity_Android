@@ -137,6 +137,7 @@ namespace SaltLine
         {
             if(IsServer && pendingBot){Bot.Value=true;BotDifficulty.Value=pendingDifficulty;HasAdminName.Value=true;AdminName.Value=new FixedString64Bytes(pendingName);}
             all.Add(this);
+            if(IsServer)StartCoroutine(AnnouncePlayerJoin());
             if(IsLocalPlayer)
             {
                 string label=PlayerPrefs.GetString("lobbyPlayerNameV2","").Trim()
