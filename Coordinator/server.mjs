@@ -17,12 +17,23 @@ const cleanName=n=>typeof n==='string'?[...n.trim()].slice(0,18).join('')||'æ¸¸é
 const safeEqual=(a,b)=>{if(typeof a!=='string'||typeof b!=='string')return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);};
 const json=(res,status,obj)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(obj));};
 const routeError=(res,status,message)=>json(res,status,{ok:false,error:message});
+function overlayReply(room, member) {
+  if (!room.overlay) return {};
+  return {overlay: {
+    network: room.overlay.network,
+    secret: room.overlay.secret,
+    address: member.overlayAddress,
+    hostAddress: '10.203.77.1',
+    peer: 'udp://156.254.6.107:11010'
+  }};
+}
+
 function cleanup(rooms,ipActions,tickets)
 {
   const now=Date.now();
   for(const [id,r] of rooms)
   {
-    if(now-r.hostSeen>HOST_TTL)
+    if(now-r.hostSeen>(r.phase==='preparing'?90_000:HOST_TTL))
     {
       for(const member of r.members.values())disablePunch(tickets,member);
       rooms.delete(id);
@@ -65,7 +76,8 @@ export function createCoordinator({
   loopbackProxy=process.env.SALTLINE_LOOPBACK_PROXY==='1',
   basePath=process.env.SALTLINE_BASE_PATH||'',
   punchPort=process.env.SALTLINE_PUNCH_PORT ? Number(process.env.SALTLINE_PUNCH_PORT) : null,
-  relayEnabled=process.env.SALTLINE_UDP_RELAY==='1'
+  relayEnabled=process.env.SALTLINE_UDP_RELAY==='1',
+  easyTierEnabled=process.env.SALTLINE_EASYTIER==='1'
 }={})
 {
   if(basePath!=='' && basePath!=='/gameapi')throw new Error('Invalid lobby base path');
@@ -94,6 +106,7 @@ export function createCoordinator({
     if(req.method==='GET'&&path==='/healthz')
     {
       const result={ok:true,service:'lobby-only',rooms:rooms.size};
+      if(easyTierEnabled)result.integratedNetworking=true;
       if(punch) {
         result.punchPort=activePunchPort(punch);
         if(relayEnabled && result.punchPort)result.relayAvailable=true;
@@ -112,7 +125,7 @@ export function createCoordinator({
     if(req.method==='GET'&&path==='/v1/rooms')
     {
       const includeUnavailable=url.searchParams.get('view')==='all';
-      const published=[...rooms.values()].filter(r=>r.listed &&
+      const published=[...rooms.values()].filter(r=>r.listed && r.phase!=='preparing' &&
         (includeUnavailable || (r.protocol===0 && r.phase==='lobby' && r.members.size<r.capacity)));
       return json(res,200,{ok:true,rooms:published.map(r=>{
         const hostName=r.members.get(r.hostId).name;
@@ -141,12 +154,18 @@ export function createCoordinator({
       const hostMember={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now(),confirmed:true};
       const r={code:id,capacity:b.capacity,map:b.map,hostId:hostMember.id,hostSeen:Date.now(),
         endpointIp:ip,port:b.port,protocol:protocolVersion(b.protocol),probePort:0,listed:b.listed!==false,phase:'lobby',confirmRoster:b.confirmRoster===true,members:new Map([[hostMember.id,hostMember]])};
+      if(r.protocol===8) {
+        if(!easyTierEnabled)return routeError(res,503,'integrated networking unavailable');
+        r.overlay={network:'saltline-'+randomBytes(16).toString('hex'),secret:randomBytes(32).toString('hex')};
+        hostMember.overlayAddress='10.203.77.1';
+        r.phase='preparing';
+      }
       if(punch && r.protocol===7) {
         r.relayAvailable=relayEnabled && b.relayCapable===true;
         enablePunch(tickets,r,hostMember);
       }
       rooms.set(id,r);
-      return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port,...punchReply(hostMember,punch)});
+      return json(res,201,{ok:true,code:id,token:hostMember.token,map:r.map,capacity:r.capacity,hostIp:ip,port:r.port,...punchReply(hostMember,punch),...overlayReply(r,hostMember)});
     }
     const found=path.match(/^\/v1\/rooms\/([A-Z2-9]{5})\/(join|resume|heartbeat|leave|start|approve|probe)$/);
     if(!found)return routeError(res,404,'not found');
@@ -166,12 +185,19 @@ export function createCoordinator({
     if(act==='join')
     {
       if(protocolVersion(b.protocol)!==r.protocol)return routeError(res,409,'incompatible version');
+      if(r.phase==='preparing')return routeError(res,409,'room preparing');
       if(r.phase!=='lobby')return routeError(res,409,'round already started; resume only');
       if(r.members.size>=r.capacity)return routeError(res,409,'room full');
       const m={id:randomUUID(),name:cleanName(b.name),token:token(),seen:Date.now()};
+      if(r.overlay) {
+        const assigned=new Set([...r.members.values()].map(member=>member.overlayAddress));
+        let last=2;
+        while(assigned.has('10.203.77.'+last))last++;
+        m.overlayAddress='10.203.77.'+last;
+      }
       if(r.members.get(r.hostId).punchTicket)enablePunch(tickets,r,m);
       r.members.set(m.id,m);
-      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,capacity:r.capacity,players:r.members.size,...punchReply(m,punch)});
+      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,capacity:r.capacity,players:r.members.size,...punchReply(m,punch),...overlayReply(r,m)});
     }
     const m=memberFor(r,b);
     if(!m)return routeError(res,403,'invalid member token');
@@ -188,7 +214,7 @@ export function createCoordinator({
       if(Date.now()-m.seen>GRACE&&m.id!==r.hostId)return routeError(res,403,'resume window expired');
       m.seen=Date.now();
       if(m!==r.members.get(r.hostId) && m.punchTicket)enablePunch(tickets,r,m);
-      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,phase:r.phase,...punchReply(m,punch)});
+      return json(res,200,{ok:true,code:r.code,token:m.token,map:r.map,hostIp:r.endpointIp,port:r.port,phase:r.phase,...punchReply(m,punch),...overlayReply(r,m)});
     }
     if(act==='heartbeat')
     {
@@ -196,6 +222,7 @@ export function createCoordinator({
       if(m.id===r.hostId)
       {
         r.hostSeen=m.seen;
+        if(r.protocol===8 && r.phase==='preparing' && b.ready===true)r.phase='lobby';
         if(Number.isInteger(b.probePort) && b.probePort===r.port+1 && b.probePort<=65535)
           r.probePort=b.probePort;
         if(r.confirmRoster && Array.isArray(b.connected) && b.connected.length<=r.capacity)

@@ -5,6 +5,64 @@ import {createHash, createHmac} from 'node:crypto';
 import {createSocket} from 'node:dgram';
 import {createCoordinator} from './server.mjs';
 
+test('integrated rooms isolate network keys, reserve unique addresses and never publish credentials', async t => {
+ const server=createCoordinator({port:0,host:'127.0.0.1',easyTierEnabled:true});
+ t.after(()=>server.close());
+ await once(server,'listening');
+ const base='http://127.0.0.1:'+server.address().port;
+ const post=async(path,body)=>{
+  const response=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  return {status:response.status,...await response.json()};
+ };
+ const create=()=>post('/v1/rooms',{map:'tidal',name:'Host',capacity:4,port:7777,protocol:8});
+ const first=await create(),second=await create();
+ assert.equal(first.status,201);
+ assert.match(first.overlay.network,/^saltline-[0-9a-f]{32}$/);
+ assert.match(first.overlay.secret,/^[0-9a-f]{64}$/);
+ assert.equal(first.overlay.address,'10.203.77.1');
+ assert.equal(first.overlay.peer,'udp://156.254.6.107:11010');
+ assert.notEqual(first.overlay.secret,second.overlay.secret);
+ assert.notEqual(first.overlay.network,second.overlay.network);
+ const path='/v1/rooms/'+first.code;
+ const join=()=>post(path+'/join',{name:'Guest',protocol:8});
+ assert.equal((await join()).status,409);
+ assert.deepEqual((await(await fetch(base+'/v1/rooms?view=all')).json()).rooms,[]);
+ assert.equal((await post(path+'/heartbeat',{token:'invalid',ready:true})).status,403);
+ assert.equal((await post(path+'/heartbeat',{token:first.token,ready:true})).phase,'lobby');
+ const guest=await join(),other=await join();
+ assert.equal(guest.overlay.address,'10.203.77.2');
+ assert.equal(other.overlay.address,'10.203.77.3');
+ assert.equal(guest.overlay.secret,first.overlay.secret);
+ assert.equal(guest.overlay.hostAddress,first.overlay.address);
+ assert.deepEqual((await post(path+'/resume',{token:guest.token})).overlay,guest.overlay);
+ assert.equal((await post(path+'/resume',{token:'invalid'})).status,403);
+ assert.equal((await post(path+'/join',{protocol:7})).status,409);
+ const publicText=await(await fetch(base+'/v1/rooms?view=all')).text();
+ const healthText=await(await fetch(base+'/healthz')).text();
+ for(const text of [publicText,healthText]) {
+  assert.ok(!text.includes(first.overlay.secret));
+  assert.ok(!text.includes(first.overlay.network));
+  assert.ok(!text.includes(first.token));
+ }
+ assert.equal(JSON.parse(healthText).integratedNetworking,true);
+ assert.equal((await post(path+'/leave',{token:guest.token})).status,200);
+ assert.equal((await join()).overlay.address,'10.203.77.2');
+ assert.equal((await join()).status,200);
+ assert.equal((await join()).status,409);
+});
+
+test('integrated room creation fails explicitly until the server feature is enabled', async t => {
+ const server=createCoordinator({port:0,host:'127.0.0.1',easyTierEnabled:false});
+ t.after(()=>server.close());
+ await once(server,'listening');
+ const base='http://127.0.0.1:'+server.address().port;
+ const response=await fetch(base+'/v1/rooms',{method:'POST',headers:{'content-type':'application/json'},
+  body:JSON.stringify({map:'tidal',capacity:4,port:7777,protocol:8})});
+ assert.equal(response.status,503);
+ assert.equal((await response.json()).error,'integrated networking unavailable');
+ assert.deepEqual((await(await fetch(base+'/v1/rooms?view=all')).json()).rooms,[]);
+});
+
 test('optional UDP relay forwards only authenticated packets between current room peers', {timeout:5000}, async t => {
  const server=createCoordinator({port:0,host:'127.0.0.1',punchPort:0,relayEnabled:true});
  t.after(()=>server.close());
