@@ -5,7 +5,7 @@ namespace SaltLine
 {
     public sealed partial class MobileInput
     {
-        public static readonly string[] Keys={"开火","开镜","跳跃","下蹲","换弹","冲刺","主武器","手枪","刀具"};
+        public static readonly string[] Keys={"开火","开镜","跳跃","下蹲","换弹","冲刺","主武器","手枪","刀具","摇杆"};
         const int LayoutSlots=3;
         static readonly KeyLayout[][] savedLayouts=new KeyLayout[LayoutSlots][];
         static int layoutSlot=-1;
@@ -57,7 +57,7 @@ namespace SaltLine
                     data[i]=new KeyLayout {
                       Moved=PlayerPrefs.HasKey(key+".x"),
                       Position=new Vector2(PlayerPrefs.GetFloat(key+".x"),PlayerPrefs.GetFloat(key+".y")),
-                      Scale=Mathf.Clamp(PlayerPrefs.GetFloat(key+".scale",1f),.65f,1.5f),
+                      Scale=Mathf.Clamp(PlayerPrefs.GetFloat(key+".scale",1f),.65f,2.2f),
                       Hidden=PlayerPrefs.GetInt(key+".hidden")==1
                     };
                 }
@@ -69,7 +69,7 @@ namespace SaltLine
         static Rect PlaceKey(Rect original,Rect area,int index)
         {
             KeyLayout config=SavedLayout[index];
-            if(config.Hidden)return Rect.zero;
+            if(config.Hidden && index!=9)return Rect.zero;
             Vector2 size=original.size*config.Scale;
             Vector2 center=config.Moved?area.position+Vector2.Scale(area.size,config.Position):original.center;
             center.x=Mathf.Clamp(center.x,area.xMin+size.x/2f,area.xMax-size.x/2f);
@@ -119,8 +119,8 @@ namespace SaltLine
                 if(GUI.Button(new Rect(24+i*tab,header,tab-4,42),Keys[i],i==editorKey?GUI.skin.box:GUI.skin.button))editorKey=i;
             KeyLayout selected=SavedLayout[editorKey];
             GUI.Label(new Rect(24,146,110,33),"按钮大小");
-            float size=GUI.HorizontalSlider(new Rect(135,157,140,26),selected.Scale,.65f,1.5f);
-            bool visible=GUI.Toggle(new Rect(298,146,116,35),!selected.Hidden,"显示按钮");
+            float size=GUI.HorizontalSlider(new Rect(135,157,140,26),selected.Scale,.65f,2.2f);
+            bool visible=editorKey==9 || GUI.Toggle(new Rect(298,146,116,35),!selected.Hidden,"显示按钮");
             GUI.Label(new Rect(430,146,79,35),"透明度");
             float currentAlpha=PlayerPrefs.GetFloat("hudAlpha",.68f);
             float alpha=GUI.HorizontalSlider(new Rect(512,157,116,24),currentAlpha,.24f,1f);
@@ -254,6 +254,12 @@ namespace SaltLine
                     Line(12,15,23,26);Line(21,29,27,23);Line(25,25,44,43);Line(44,43,36,40);
                     Line(36,40,22,29);Line(19,27,13,20);
                     break;
+            }
+            if(icon==9)
+            {
+                path.Clear();
+                Arc(19,0,20);Arc(7,0,20);
+                Line(28,2,28,8);Line(28,48,28,54);Line(2,28,8,28);Line(48,28,54,28);
             }
             return path;
         }

@@ -51,7 +51,7 @@ namespace SaltLine
 
             public Rect GetKey(int index) => index switch
             {
-                0=>Fire, 1=>Aim, 2=>Jump, 3=>Crouch, 4=>Reload, 5=>Sprint, 6=>Primary, 7=>Sidearm, _=>Knife
+                0=>Fire, 1=>Aim, 2=>Jump, 3=>Crouch, 4=>Reload, 5=>Sprint, 6=>Primary, 7=>Sidearm, 8=>Knife, _=>Centered(Stick.x,Stick.y,StickRadius*2f,StickRadius*2f)
             };
 
             public void SetKey(int index,Rect rect)
@@ -67,6 +67,7 @@ namespace SaltLine
                     case 6: Primary=rect;break;
                     case 7: Sidearm=rect;break;
                     case 8: Knife=rect;break;
+                    case 9: Stick=rect.center;StickRadius=rect.width*.5f;break;
                 }
             }
 
@@ -79,8 +80,8 @@ namespace SaltLine
                 var result=new TouchLayout
                 {
                     Safe=area,
-                    Fire=Centered(right-.135f*h,bottom+.27f*h,.162f*h,.162f*h),
-                    Aim=Centered(right-.145f*h,bottom+.47f*h,.118f*h,.118f*h),
+                    Fire=Centered(right-.135f*h,bottom+.27f*h,.188f*h,.188f*h),
+                    Aim=Centered(right-.145f*h,bottom+.47f*h,.148f*h,.148f*h),
                     Jump=Centered(right-.325f*h,bottom+.32f*h,.116f*h,.116f*h),
                     Crouch=Centered(right-.300f*h,bottom+.155f*h,.112f*h,.112f*h),
                     Reload=Centered(right-.145f*h,bottom+.102f*h,.108f*h,.108f*h),
@@ -201,8 +202,8 @@ namespace SaltLine
                     else if(controls.Knife.Contains(p))EquipSlot(2);
                     else if(controls.Safe.Contains(p) && p.y<controls.Safe.yMin+controls.Safe.height*.87f)
                     {
-                        if(moveFinger<0 && p.x<controls.Stick.x+controls.StickRadius*2f
-                            && p.y<controls.Stick.y+controls.StickRadius*2.2f)
+                        if(moveFinger<0 && (p-controls.Stick).sqrMagnitude<
+                            controls.StickRadius*controls.StickRadius*4.84f)
                         {
                             moveFinger=id;
                             moveStart=GameSettings.FloatingStick?p:controls.Stick;
