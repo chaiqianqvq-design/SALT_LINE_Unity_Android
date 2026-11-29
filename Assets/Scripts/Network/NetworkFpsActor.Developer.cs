@@ -18,16 +18,16 @@ namespace SaltLine
         public NetworkVariable<FixedString128Bytes> DeveloperModel=new NetworkVariable<FixedString128Bytes>();
 
         float classicAccessUntil;
-        bool classicTrainingAllowed;
+        bool canSpawnClassicBot;
 
-        internal void RefreshClassicAuthorization(int level,bool training)
+        internal void RefreshClassicAuthorization(int level,bool canAddBot)
         {
             if(!IsServer||!IsSpawned||IsBot)return;
             classicAccessUntil=level>0?Time.realtimeSinceStartup+8f:0f;
-            classicTrainingAllowed=level>0&&training;
+            canSpawnClassicBot=level==2&&canAddBot;
             DeveloperAuthorized.Value=level>0;
             DeveloperAdmin.Value=level==2;
-            if(!classicTrainingAllowed)DeveloperFlags.Value=0;
+            if(level==0)DeveloperFlags.Value=0;
         }
         void ExpireClassicAuthorization()
         {
@@ -108,7 +108,7 @@ namespace SaltLine
         {
             ExpireClassicAuthorization();
             if(rpc.Receive.SenderClientId!=OwnerClientId || !DeveloperAuthorized.Value || flags>15)return;
-            DeveloperFlags.Value=classicTrainingAllowed?flags:(byte)0;
+            DeveloperFlags.Value=flags;
             if(model==null || model.Length>96 || Encoding.UTF8.GetByteCount(model)>120)return;
             if(model.Length==0){DeveloperModel.Value=default;return;}
             if(!ValidDeveloperModel(model))return;

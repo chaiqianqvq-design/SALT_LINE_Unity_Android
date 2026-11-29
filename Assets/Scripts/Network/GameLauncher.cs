@@ -11,7 +11,7 @@ using UnityEngine.Rendering.Universal;
 
 namespace SaltLine
 {
-    [Serializable] public class ClassicRoleSnapshot { public int level; }
+    [Serializable] public class ClassicRoleSnapshot { public int level; public bool canAddBot; }
     [Serializable] public class RoomReply
     {
         public bool ok,relayAvailable,canAddBot,netStats,forceStats;
@@ -653,17 +653,10 @@ namespace SaltLine
                         var actor=actors[i];
                         if(actor==null||!actor.IsSpawned)continue;
                         if(!actor.IsLocalPlayer&&(!RejoinState.TryGetToken(actor.OwnerClientId,out string token)||token!=tokens[i]))continue;
-                        actor.RefreshClassicAuthorization(reply.classicRoster[i]?.level??0,reply.classicTraining);
+                        actor.RefreshClassicAuthorization(reply.classicRoster[i]?.level??0,reply.classicRoster[i]?.canAddBot??false);
                     }
                 done?.Invoke(reply);
             }));
-        }
-        public bool SpawnAuthorizedTestBot(string name,int difficulty)
-        {
-            if(!CanUseRoomAuthorization || !manager.IsHost)return false;
-            foreach(var actor in NetworkFpsActor.All)
-                if(actor.IsLocalPlayer && actor.IsSpawned)return actor.SpawnVisibleTestBot(name,difficulty);
-            return false;
         }
         IEnumerator Post(string path,object body,Action<RoomReply> done)
         {

@@ -24,12 +24,16 @@ namespace SaltLine
         [Rpc(SendTo.Server)]
         void AddBotRpc(string name,int difficulty,RpcParams rpc=default)
         {
-            if(rpc.Receive.SenderClientId==OwnerClientId && DeveloperAdmin.Value)SpawnBot(name,difficulty);
+            if(rpc.Receive.SenderClientId!=OwnerClientId||IsBot)return;
+            ExpireClassicAuthorization();
+            if(!DeveloperAdmin.Value||!canSpawnClassicBot){BotAddedRpc(false,"添加 AI 的授权未同步或已停用");return;}
+            bool added=SpawnBot((name??"").Trim(),difficulty);
+            BotAddedRpc(added,added?"AI 已加入房间":"房间已满或名称不符合格式");
         }
-        internal bool SpawnVisibleTestBot(string name,int difficulty)
+        [Rpc(SendTo.Owner)]
+        void BotAddedRpc(bool added,string message)
         {
-            if(!IsServer || !IsLocalPlayer || !IsSpawned)return false;
-            return SpawnBot("AI "+(name??"").Trim(),difficulty);
+            if(IsLocalPlayer)DeveloperDiagnostics.AccessFailed(message);
         }
         bool SpawnBot(string name,int difficulty)
         {
