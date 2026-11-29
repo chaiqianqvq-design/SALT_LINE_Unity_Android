@@ -163,7 +163,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=10;
+            manager.NetworkConfig.ProtocolVersion=11;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
@@ -801,7 +801,7 @@ namespace SaltLine
             PanelFrame(panel,Panel,Edge);
             var state=local.State;
             float seconds=Mathf.Max(0f,(state.respawnAt-state.tick)/(float)Rulebook.TickRate);
-            GUI.Label(new Rect(panel.x+22,panel.y+17,width-44,37),"复活配装",sectionStyle);
+            GUI.Label(new Rect(panel.x+22,panel.y+17,width-44,37),string.IsNullOrEmpty(local.LastAttackerName)?"复活配装":$"被 {FeedName(local.LastAttackerName)} 淘汰",sectionStyle);
             GUI.Label(new Rect(panel.x+22,panel.y+60,width-44,29),
                 $"选择下一次复活的主武器    {seconds:0.0} 秒",captionStyle);
             float buttonWidth=(width-56f)/3f;
@@ -816,6 +816,13 @@ namespace SaltLine
         void DrawCombatHud(float w,float h,NetworkFpsActor local,Vector2 aimPoint)
         {
             EnsureCombatStyles();
+            float damageFade=Mathf.Clamp01((local.DamageFlashUntil-Time.unscaledTime)/.28f);
+            if(damageFade>0f)
+            {
+                var damageTint=new Color(.85f,.08f,.055f,damageFade*.32f);
+                Fill(new Rect(0,0,w,7),damageTint);Fill(new Rect(0,h-7,w,7),damageTint);
+                Fill(new Rect(0,0,7,h),damageTint);Fill(new Rect(w-7,0,7,h),damageTint);
+            }
             var state=local.State;
             Color team=local.IsCt?new Color(.46f,.77f,.86f):Accent;
             Color vital=state.hp<=25?new Color(1f,.42f,.31f):team;
@@ -882,7 +889,13 @@ namespace SaltLine
                 var row=new Rect(w-466f,feedY,448f,34f);
                 Fill(row,new Color(.035f,.045f,.06f,.82f*fade));
                 Fill(new Rect(row.xMax-3f,row.y,3f,row.height),new Color(border.r,border.g,border.b,fade));
-                GUI.Label(new Rect(row.x+12,row.y+3,row.width-24,28),entry.Text,combatFeed);
+                Color textTint=GUI.color;
+                GUI.color=new Color(1f,1f,1f,fade);
+                GUI.Label(new Rect(row.x+12,row.y+3,132,28),FeedName(entry.Killer),combatFeed);
+                DrawFeedWeapon(new Rect(row.x+151,row.y+7,56,20),entry.Weapon);
+                GUI.Label(new Rect(row.x+213,row.y+3,60,28),entry.Headshot?"爆头":"KILL",combatFeed);
+                GUI.Label(new Rect(row.x+279,row.y+3,156,28),FeedName(entry.Victim),combatFeed);
+                GUI.color=textTint;
                 feedY+=39f;
             }
             if(Time.unscaledTime<CombatFeedback.BannerUntil)

@@ -28,6 +28,11 @@ namespace SaltLine
         private float wallWeight, switchWeight, landing, landingVelocity;
         private bool wasGrounded;
         private int displayedShotCount, knifeAttackSequence;
+        readonly HashSet<int> locallyPresentedShots=new HashSet<int>();
+        readonly Dictionary<int,byte> unconfirmedShots=new Dictionary<int,byte>();
+        readonly List<int> shotScratch=new List<int>();
+        int nextPredictedShot;
+        byte predictedShotWeapon=255;
         private int lastAudioWeapon=-1, lastReloadTick;
         private float stepDistance;
         private Vector3 audioPosition;
@@ -57,6 +62,8 @@ namespace SaltLine
         public float ReticleSpread { get; private set; }
         public float HitMarkerUntil { get; private set; }
         public bool HeadHit { get; private set; }
+        public float DamageFlashUntil { get; private set; }
+        public string LastAttackerName { get; private set; }
         private bool viewReady,wasAliveForInput;
         private float eyeHeight, stridePhase, weaponMotion, recoil, wallRetraction, remoteShotUntil;
 
@@ -243,7 +250,7 @@ namespace SaltLine
             float dt=Time.deltaTime;
             float bodyBlend=1f-Mathf.Exp(-25f*dt);
             Vector3 previous=transform.position;
-            float desiredEye=Rulebook.EyeHeight(current.crouch);
+            float desiredEye=current.hp==0?.48f:Rulebook.EyeHeight(current.crouch);
             bool snap=!viewReady||(previous-current.pos).sqrMagnitude>4f;
             transform.position=snap?current.pos:Vector3.Lerp(previous,current.pos,bodyBlend);
             eyeHeight=snap?desiredEye:Mathf.Lerp(eyeHeight,desiredEye,bodyBlend);
@@ -695,6 +702,7 @@ namespace SaltLine
                 {
                     if(pending.Count>120) pending.RemoveAt(0);
                     pending.Add(input);
+                    PredictLocalShot(input);
                     Vector3 beforeStep=predicted.pos;
                     Movement.Step(ref predicted,input,WorldFactory.Instance.Arena);
                     Vector3 step=predicted.pos-beforeStep;
@@ -766,6 +774,10 @@ namespace SaltLine
             // Host acknowledges the last consumed command. Reapply only the unacknowledged commands.
             if(snapshot.ack==0 && nextSequence>0 && viewReady && predicted.hp>0) return;
             pending.RemoveAll(p=>p.sequence<=snapshot.ack);
+            shotScratch.Clear();
+            foreach(var shot in unconfirmedShots)
+                if(shot.Key<=snapshot.ack)shotScratch.Add(shot.Key);
+            foreach(int sequence in shotScratch)unconfirmedShots.Remove(sequence);
             PlayerState replay=snapshot;
             if(replay.hp>0)
                 foreach(var input in pending) Movement.Step(ref replay,input,WorldFactory.Instance.Arena);
@@ -808,7 +820,7 @@ namespace SaltLine
                 }
                 s.nextAttack=tick+spec.FireTicks;
                 State=s;
-                Shoot(s,spec,tick,(input.flags&Rulebook.Aim)!=0,speed);
+                Shoot(s,spec,tick,(input.flags&Rulebook.Aim)!=0,speed,input.sequence);
                 return;
             }
             State=s;
@@ -854,7 +866,7 @@ namespace SaltLine
             return (direction+radius*(Mathf.Cos(theta)*right+Mathf.Sin(theta)*up)).normalized;
         }
 
-        private void Shoot(PlayerState shooter,WeaponSpec gun,int tick,bool aim,float speed)
+        private void Shoot(PlayerState shooter,WeaponSpec gun,int tick,bool aim,float speed,int sequence)
         {
             Vector3 origin=shooter.pos+Vector3.up*Rulebook.EyeHeight(shooter.crouch);
             Vector3 dir=Movement.Forward(shooter.yaw,shooter.pitch);
@@ -890,7 +902,7 @@ namespace SaltLine
             }
             bool hitSurface=target==null && nearest<gun.Range-.001f;
             byte hit=target!=null?(headshot?(byte)3:(byte)2):hitSurface?(byte)1:(byte)0;
-            ShotFxRpc(shooter.weapon,origin,origin+dir*nearest,hit);
+            ShotFxRpc(shooter.weapon,origin,origin+dir*nearest,hit,sequence);
             if(target!=null) target.Damage(headshot?gun.HeadDamage:gun.BodyDamage,this,tick,headshot);
         }
         private void Damage(int amount,NetworkFpsActor attacker,int tick,bool headshot)
@@ -898,6 +910,7 @@ namespace SaltLine
             PlayerState p=State;
             if(!IsServer || p.hp==0)return;
             p.hp=(byte)Mathf.Max(0,p.hp-amount);
+            DamageFeedbackRpc(attacker.Callsign.Value,attacker.OwnerClientId);
             if(p.hp==0)
             {
                 p.deaths++;p.respawnAt=tick+Rulebook.TickRate*5;p.reloadUntil=0;
@@ -911,24 +924,44 @@ namespace SaltLine
             State=p;
         }
         [Rpc(SendTo.ClientsAndHost)]
+        private void DamageFeedbackRpc(FixedString64Bytes attacker,ulong attackerId)
+        {
+            if(!IsOwner)return;
+            DamageFlashUntil=Time.unscaledTime+.28f;
+            LastAttackerName=attacker.IsEmpty?$"玩家 {attackerId+1}":attacker.ToString();
+        }
+        [Rpc(SendTo.ClientsAndHost)]
         private void KillConfirmedRpc(FixedString64Bytes victim,ulong victimId,bool headshot,int chain,byte weapon)
         {
             string victimName=victim.IsEmpty?$"玩家 {victimId+1}":victim.ToString();
-            CombatFeedback.Record(DisplayCallsign,victimName,Weapons.Get(weapon).Name,headshot,IsOwner,chain);
+            CombatFeedback.Record(DisplayCallsign,victimName,weapon,headshot,IsOwner,chain);
         }
 
-        [Rpc(SendTo.ClientsAndHost)]
-        private void ShotFxRpc(byte weapon,Vector3 from,Vector3 to,byte hit)
+        void PredictLocalShot(PlayerInput input)
+        {
+            var state=predicted;
+            var spec=Weapons.Get(state.weapon);
+            int estimatedTick=state.tick+pending.Count;
+            if(predictedShotWeapon!=state.weapon){predictedShotWeapon=state.weapon;nextPredictedShot=0;}
+            bool fire=(input.flags&Rulebook.Trigger)!=0 ||
+                (spec.Automatic && (input.flags&Rulebook.Fire)!=0);
+            if(!fire || state.hp==0 || input.equip!=0 || (input.flags&Rulebook.Reload)!=0 ||
+                state.reloadUntil>estimatedTick || state.equipUntil>estimatedTick ||
+                state.nextAttack>estimatedTick || input.sequence<nextPredictedShot)return;
+            int outstanding=0;
+            foreach(var shot in unconfirmedShots)if(shot.Value==state.weapon)outstanding++;
+            if(!spec.Melee && state.Ammo<=outstanding)return;
+            if(locallyPresentedShots.Count>=256)locallyPresentedShots.Clear();
+            locallyPresentedShots.Add(input.sequence);
+            unconfirmedShots[input.sequence]=state.weapon;
+            nextPredictedShot=input.sequence+spec.FireTicks;
+            PlayLocalAttack(state.weapon);
+            CombatAudio.Play(spec.Melee?CombatAudio.Cue.Swing:CombatAudio.Cue.Shot,
+                viewCam!=null?viewCam.transform.position:transform.position,true,state.weapon);
+        }
+        void PlayLocalAttack(byte weapon)
         {
             var spec=Weapons.Get(weapon);
-            remoteShotUntil=Time.time+(spec.Melee?.31f:.16f);
-            if(IsOwner)
-            {
-                if(hit>=2)
-                {
-                    HeadHit=hit==3;
-                    HitMarkerUntil=Time.unscaledTime+(HeadHit?.20f:.15f);
-                }
                 if(spec.Melee)
                 {
                     attackUntil=Time.time+(spec.Model=="m9"?.42f:spec.Model=="karambit-sapphire"?.33f:.36f);
@@ -944,6 +977,22 @@ namespace SaltLine
                     hudBloom=Mathf.Clamp01(hudBloom+.36f);
                     viewLift=Mathf.Min(8f,viewLift+spec.Lift*Mathf.Lerp(1f,.81f,sightBlend));
                 }
+        }
+
+        [Rpc(SendTo.ClientsAndHost)]
+        private void ShotFxRpc(byte weapon,Vector3 from,Vector3 to,byte hit,int sequence)
+        {
+            var spec=Weapons.Get(weapon);
+            remoteShotUntil=Time.time+(spec.Melee?.31f:.16f);
+            if(IsOwner)
+            {
+                if(hit>=2)
+                {
+                    HeadHit=hit==3;
+                    HitMarkerUntil=Time.unscaledTime+(HeadHit?.20f:.15f);
+                }
+                if(!locallyPresentedShots.Contains(sequence))PlayLocalAttack(weapon);
+
             }
             else
             {
@@ -957,7 +1006,7 @@ namespace SaltLine
                     }
                 }
             }
-            if(spec.Melee)CombatAudio.Play(CombatAudio.Cue.Swing,from,IsOwner);
+            if(spec.Melee && !(IsOwner && locallyPresentedShots.Contains(sequence)))CombatAudio.Play(CombatAudio.Cue.Swing,from,IsOwner);
             if(!spec.Melee)
             {
                 var direction=(to-from).normalized;
@@ -973,7 +1022,8 @@ namespace SaltLine
                         muzzle=candidate;
                 }
                 ShotVfx.Spawn(muzzle,to,hit==1,spec.Kind,++displayedShotCount);
-                CombatAudio.Play(CombatAudio.Cue.Shot,muzzle,IsOwner,weapon);
+                if(!(IsOwner && locallyPresentedShots.Contains(sequence)))
+                    CombatAudio.Play(CombatAudio.Cue.Shot,muzzle,IsOwner,weapon);
             }
         }
         public void ChooseRespawnPrimary(byte primary)
@@ -1024,9 +1074,10 @@ namespace SaltLine
         {
             if(!IsOwner)return;
             pending.Clear();nextSequence=0;
+            locallyPresentedShots.Clear();unconfirmedShots.Clear();nextPredictedShot=0;
             predicted=State;
             viewReady=false;
-            HitMarkerUntil=0f;
+            HitMarkerUntil=0f;DamageFlashUntil=0f;LastAttackerName=null;
             lastSnapshotTick=0;
         }
     }
