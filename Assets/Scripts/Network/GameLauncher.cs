@@ -124,11 +124,11 @@ namespace SaltLine
         private Volume highGrade;
         private float frameSampleSeconds;
         private int frameSampleCount, measuredFps;
-        private static readonly string[] SettingsTabs={"画面","视角","按键","陀螺仪","声音","联机","特效"};
+        private static readonly string[] SettingsTabs={"画面","视角","按键","陀螺仪","声音","特效"};
         private static readonly string[] PressModes={"点击","长按","混合"};
         private static readonly string[] GyroModes={"关闭","开镜时","始终开启"};
         private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
-        public bool GameplayOverlay => busy || reconnecting || showPause || showSettings ||
+        public bool GameplayOverlay => DeveloperDiagnostics.Visible || busy || reconnecting || showPause || showSettings ||
             WaitingForMatch || (manager!=null && manager.IsListening && CanChooseRespawnPrimary(FindLocal()));
 
         static bool CanChooseRespawnPrimary(NetworkFpsActor local) =>
@@ -163,7 +163,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=11;
+            manager.NetworkConfig.ProtocolVersion=12;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
@@ -1042,7 +1042,7 @@ namespace SaltLine
             GUILayout.EndHorizontal();
             GUILayout.Space(15);
             GUILayout.Label("渲染分辨率",sectionStyle);
-            GUILayout.Label($"场景长边 {GameSettings.EffectiveResolution} px   ·   界面使用屏幕分辨率",captionStyle);
+            GUILayout.Label($"{GameSettings.EffectiveResolution} px",captionStyle);
             GUILayout.BeginHorizontal();
             foreach(int edge in GameSettings.ResolutionOptions)
             {
@@ -1064,16 +1064,16 @@ namespace SaltLine
 
         void DrawEffectsSettings()
         {
-            GUILayout.Label("全局特效",sectionStyle);
-            bool depth=SwitchRow("全局景深",GameSettings.DepthOfField);
+            GUILayout.Label("特效",sectionStyle);
+            bool depth=SwitchRow("景深",GameSettings.DepthOfField);
             if(depth!=GameSettings.DepthOfField)GameSettings.DepthOfField=depth;
-            bool scattering=SwitchRow("全局体积光",GameSettings.VolumetricLighting);
+            bool scattering=SwitchRow("体积光",GameSettings.VolumetricLighting);
             if(scattering!=GameSettings.VolumetricLighting)GameSettings.VolumetricLighting=scattering;
             GUILayout.Space(12);
             GUILayout.Label("抗锯齿",sectionStyle);
             int aa=ModeRow("边缘平滑",new[]{"MSAA 2×","FXAA","SMAA"},GameSettings.AntiAliasing);
             if(aa!=GameSettings.AntiAliasing)GameSettings.AntiAliasing=aa;
-            GUILayout.Label("FXAA 开销较低；SMAA 保留更多细节。后处理抗锯齿与 MSAA 不叠加。",captionStyle);
+
         }
 
         void DrawViewSettings()

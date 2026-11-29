@@ -31,7 +31,9 @@ def load(name):
 for name,rear,front,scale,relief in [
  ('ak47-vulcan',(0,.1125,.235),(0,.114,.620),.78,.14),
  ('m4a1-printstream',(0,.205,.029),(0,.197,.452),.78,.12),
- ('deagle-printstream',(.001,.115,-.020),(.001,.1145,.215),.82,.27)]:
+ ('deagle-printstream',(.001,.115,-.020),(.001,.1145,.215),.82,.27),
+ ('ak47-vulcan',(0,.1125,.235),(0,.114,.620),.78*.72,.14),
+ ('m4a1-printstream',(0,.205,.029),(0,.197,.452),.78*.72,.12)]:
  d,a,w=load(name);skin=d['skins'][0]
  # Ray/triangle check across every material primitive: the aim line must clear actual receiver metal.
  r0,f0=np.array(rear),np.array(front);axis=f0-r0;distance=np.linalg.norm(axis);axis/=distance
@@ -73,4 +75,4 @@ for actor in ['ct-sas','t-phoenix']:
   values=a(clip['samplers'][pelvis['sampler']]['output'])
   assert abs(values).max()<.001
  print(actor+': verified additive shoot data; pelvis must be excluded from firing overlay')
-print('PASS: 3 weapon sight/stock clearances and 4 additive character clips')
+print('PASS: 5 sight/stock configurations across 3 weapons and 4 preserved character clips')

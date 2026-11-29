@@ -320,7 +320,7 @@ namespace SaltLine
             {
                 Fill(hero, Card);
                 GUI.Label(new Rect(x + 12, hero.y + 12, inner - 24, 40), "房间详情", sectionStyle);
-                GUI.Label(new Rect(x + 12, hero.y + 54, inner - 24, 68), "选择房间查看详情，或创建新房间。", captionStyle);
+                GUI.Label(new Rect(x + 12, hero.y + 54, inner - 24, 68), "选择房间", captionStyle);
             }
             else
             {
@@ -540,7 +540,9 @@ namespace SaltLine
             float side = Mathf.Clamp(w * .22f, 145, 230);
             var nav = new Rect(24, 96, side, h - 120);
             PanelFrame(nav, Panel, Edge);
-            GUI.Label(new Rect(nav.x + 16, nav.y + 18, nav.width - 32, 37), "设置", sectionStyle);
+            var settingsTitle=new Rect(nav.x+16,nav.y+18,nav.width-32,37);
+            GUI.Label(settingsTitle,"设置",sectionStyle);
+            DeveloperDiagnostics.SettingsGesture(settingsTitle);
             float tabStep=Mathf.Min(62f,(nav.height-76f)/SettingsTabs.Length);
             for (int i = 0; i < SettingsTabs.Length; i++)
                 if (GUI.Button(new Rect(nav.x + 9, nav.y + 66 + tabStep * i, nav.width - 18, tabStep-8),
@@ -557,24 +559,11 @@ namespace SaltLine
                 case 2: DrawButtonSettings(); break;
                 case 3: DrawGyroSettings(); break;
                 case 4: DrawAudioSettings(); break;
-                case 5: DrawConnectionSettings(); break;
-                case 6: DrawEffectsSettings(); break;
+                case 5: DrawEffectsSettings(); break;
                 default: DrawGraphicsSettings(); break;
             }
             GUILayout.EndArea();
         }
 
-        void DrawConnectionSettings()
-        {
-            GUILayout.Label("内置自动组网",sectionStyle);
-            GUILayout.Space(12);
-            GUILayout.Label("在联机大厅创建房间或点加入，游戏会自动建立连接。",captionStyle);
-            GUILayout.Space(12);
-            GUILayout.Label("首次联机请允许系统弹出的连接请求。",captionStyle);
-            GUILayout.Space(12);
-            GUILayout.Label("房间退出后自动关闭连接。",captionStyle);
-            GUILayout.Space(12);
-            GUILayout.Label("安卓只能同时运行一个 VPN；已有 VPN 可能被房间连接替换。",captionStyle);
-        }
     }
 }

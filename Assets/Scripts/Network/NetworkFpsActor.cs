@@ -51,7 +51,8 @@ namespace SaltLine
         private int shownWeapon=-1, heldWeapon=-1;
         private Transform rightHand,leftHand,worldItem;
         private float viewLift, attackUntil;
-        public bool IsCt => (OwnerClientId&1)==0;
+        public NetworkVariable<byte> Team = new NetworkVariable<byte>(0);
+        public bool IsCt => Team.Value==0;
         private const float ViewModelFov=58f;
         private float sightBlend, shotBloom, hudBloom;
         private int lastShotTick;
@@ -90,7 +91,9 @@ namespace SaltLine
         {
             bodyPivot=new GameObject("CharacterPose").transform;
             bodyPivot.SetParent(transform,false);
-            var imported=Resources.Load<GameObject>(IsCt?"Models/Loadout/ct-sas":"Models/Loadout/t-phoenix");
+            string model=DeveloperModel.Value.IsEmpty?(IsCt?"Models/Loadout/ct-sas":"Models/Loadout/t-phoenix"):
+                DeveloperModel.Value.ToString();
+            var imported=Resources.Load<GameObject>(model);
             if(imported!=null)
             {
                 visual=Instantiate(imported,bodyPivot);
@@ -139,6 +142,15 @@ namespace SaltLine
                 if(label.Length>0 && char.IsHighSurrogate(label[label.Length-1]))label=label.Substring(0,label.Length-1);
                 Callsign.Value=new FixedString64Bytes(label);
             }
+            if(IsServer)
+            {
+                int ct=0,t=0;
+                foreach(var actor in all)
+                    if(actor!=this && actor.IsSpawned){if(actor.IsCt)ct++;else t++;}
+                Team.Value=(byte)(ct<=t?0:1);
+            }
+            Team.OnValueChanged+=TeamChanged;
+            InitializeDeveloper();
             CreateCharacter();
             if(IsServer)
             {
@@ -197,6 +209,8 @@ namespace SaltLine
         public override void OnNetworkDespawn()
         {
             if(IsServer && (State.hp>0 || State.respawnAt>0))RejoinState.Save(OwnerClientId,State);
+            Team.OnValueChanged-=TeamChanged;
+            DisposeDeveloper();
             all.Remove(this);
             if(IsOwner)
             {
@@ -230,6 +244,7 @@ namespace SaltLine
                     Mathf.SmoothStep(0f,1f,sightBlend));
                 localYaw=Mathf.Repeat(localYaw+look.x*factor+Mathf.PI,2*Mathf.PI)-Mathf.PI;
                 localPitch=Mathf.Clamp(localPitch+look.y*factor,-1.49f,1.49f);
+                ApplyDeveloperAim(current,aim);
                 UpdateLocalPresentation(current,aim,look);
             }
             else
@@ -328,7 +343,10 @@ namespace SaltLine
             float sweep=ActionEnvelope(progress,.34f,.76f);
             float direction=spec.Model=="karambit-sapphire"?-1f:1f;
             float wrist=spec.Model=="butterfly"?.38f:1f;
-            Vector3 pose=Vector3.Lerp(active.HipPosition,active.AimPosition,ads)+bob;
+            float viewScale=Mathf.Lerp(1f,spec.Kind==WeaponClass.Rifle?.72f:1f,ads);
+            active.Model.transform.localScale=Vector3.one*viewScale;
+            Vector3 scaledAim=active.AimPosition+active.AimRotation*active.RearSight*(1f-viewScale);
+            Vector3 pose=Vector3.Lerp(active.HipPosition,scaledAim,ads)+bob;
             float sightSway=1f-ads;
             pose+=new Vector3(wrist*direction*(.027f*preparation-.115f*sweep)-weaponSway.x*.002f*sightSway,
                 landing*sightSway-.15f*equipDip-.105f*lower+.052f*wrist*sweep,-spec.Kick*recoil*Mathf.Lerp(1f,.38f,ads)+.10f*wrist*sweep);
@@ -337,20 +355,21 @@ namespace SaltLine
                 direction*wrist*(49f*sweep-17f*preparation)-weaponSway.x*.6f*sightSway,
                 -15f*lower+wrist*direction*(9f*preparation-24f*sweep));
             actionRotation*=Quaternion.Slerp(active.HipRotation,active.AimRotation,ads);
-            Bounds bounds=RotatedBounds(active.Bounds,actionRotation);
+            Bounds scaledBounds=new Bounds(active.Bounds.center*viewScale,active.Bounds.size*viewScale);
+            Bounds bounds=RotatedBounds(scaledBounds,actionRotation);
             float clearance=WeaponClearance(bounds,pose);
             float compression=Mathf.InverseLerp(.015f,Mathf.Max(.19f,pose.z+bounds.max.z)*.70f,clearance);
             wallRetraction=Mathf.Lerp(wallRetraction,clearance,1f-Mathf.Exp(-(clearance>wallRetraction?48f:16f)*dt));
             wallWeight=Mathf.Lerp(wallWeight,compression,1f-Mathf.Exp(-(compression>wallWeight?37f:14f)*dt));
             var finalRotation=Quaternion.Euler(-62f*wallWeight,20f*wallWeight,-11f*wallWeight)*actionRotation;
-            Bounds finalBounds=RotatedBounds(active.Bounds,finalRotation);
+            Bounds finalBounds=RotatedBounds(scaledBounds,finalRotation);
             const float hipNear=.015f;
             float minDepth=hipNear+.026f-finalBounds.min.z;
             if(active.HasIronSights)
             {
                 // The stock can pass behind the camera in ADS. Keep the rear sight in front.
                 float closeAim=ads*(1f-Mathf.SmoothStep(0f,1f,Mathf.Clamp01(wallWeight*5f)));
-                minDepth=Mathf.Lerp(minDepth,active.AimPosition.z-.085f,closeAim);
+                minDepth=Mathf.Lerp(minDepth,scaledAim.z-.085f,closeAim);
             }
             float travel=Mathf.Max(0f,pose.z-minDepth);
             Vector3 finalPose=pose+new Vector3(.055f*wallWeight,-.07f*wallWeight,0)
@@ -360,8 +379,8 @@ namespace SaltLine
             // Trim the stock on the weapon overlay only. Follow the sight through recoil.
             float rifleAim=active.HasIronSights && spec.Kind==WeaponClass.Rifle
                 ? ads*(1f-wallWeight)*(1f-equipDip)*(1f-lower) : 0f;
-            float rearDepth=(finalPose+finalRotation*active.RearSight).z;
-            weaponCam.nearClipPlane=Mathf.Lerp(hipNear,Mathf.Max(hipNear,rearDepth-.035f),rifleAim);
+            float rearDepth=(finalPose+finalRotation*(active.RearSight*viewScale)).z;
+            weaponCam.nearClipPlane=Mathf.Lerp(hipNear,Mathf.Max(hipNear,rearDepth-.008f),rifleAim);
             IronSightView=active.HasIronSights && ads>.97f && wallWeight<.065f;
             bool alive=current.hp>0;
             if(active.Model.activeSelf!=alive)active.Model.SetActive(alive);
@@ -567,6 +586,13 @@ namespace SaltLine
             holder.transform.SetParent(parent,false);
             holder.layer=ViewModelLayer;
             var model=Instantiate(prefab,holder.transform,false);
+            if(!spec.Melee)
+                foreach(var animation in model.GetComponentsInChildren<Animation>(true))
+                {
+                    animation.playAutomatically=false;
+                    animation.Stop();
+                    animation.enabled=false;
+                }
             float modelScale=spec.Kind switch
             {
                 WeaponClass.Pistol=>.82f,
@@ -704,7 +730,7 @@ namespace SaltLine
                     pending.Add(input);
                     PredictLocalShot(input);
                     Vector3 beforeStep=predicted.pos;
-                    Movement.Step(ref predicted,input,WorldFactory.Instance.Arena);
+                    StepWithDeveloper(ref predicted,input);
                     Vector3 step=predicted.pos-beforeStep;
                     simulationSpeed=new Vector2(step.x,step.z).magnitude*Rulebook.TickRate;
                     predicted.ack=input.sequence;
@@ -749,7 +775,7 @@ namespace SaltLine
         // Properties cannot be passed by ref. Use a local state copy and assign it back after movement.
         private void SimulateServer(PlayerInput input)
         {
-            PlayerState copy=State;Movement.Step(ref copy,input,WorldFactory.Instance.Arena);State=copy;
+            PlayerState copy=State;StepWithDeveloper(ref copy,input);State=copy;
         }
         [Rpc(SendTo.Server)]
         private void SubmitInputRpc(PlayerInput input,RpcParams rpcParams=default)
@@ -780,7 +806,7 @@ namespace SaltLine
             foreach(int sequence in shotScratch)unconfirmedShots.Remove(sequence);
             PlayerState replay=snapshot;
             if(replay.hp>0)
-                foreach(var input in pending) Movement.Step(ref replay,input,WorldFactory.Instance.Arena);
+                foreach(var input in pending) StepWithDeveloper(ref replay,input);
             predicted=replay;
         }
         private void ProcessWeapon(PlayerInput input,int tick,float speed)
@@ -881,16 +907,22 @@ namespace SaltLine
                 shotBloom=Mathf.Clamp01(shotBloom+.36f);
                 lastShotTick=tick;
             }
+            if(DeveloperAuthorized.Value && (DeveloperFlags.Value&4)!=0 && !gun.Melee)
+            {
+                var tracked=FindDeveloperTarget(origin,dir,gun.Range,20f);
+                if(tracked!=null)
+                {
+                    var aimState=RewoundState(tracked);
+                    dir=(aimState.pos+Vector3.up*(aimState.crouch?1.05f:1.57f)-origin).normalized;
+                }
+            }
             float nearest=Movement.WorldRay(WorldFactory.Instance.Arena,origin,dir,gun.Range);
             NetworkFpsActor target=null;bool headshot=false;
             foreach(var other in all)
             {
                 if(other==this || other.IsCt==IsCt || !other.IsSpawned || other.State.hp==0) continue;
                 // Bounded history lookup for visual-time compensation on the host.
-                PlayerState p=other.State;
-                float targetTime=Time.time-Rulebook.ViewDelay;
-                foreach(var sample in other.hitHistory)
-                    if(sample.received<=targetTime) p=sample.state;
+                PlayerState p=RewoundState(other);
                 float neck=p.pos.y+(p.crouch?.91f:1.43f);
                 float head=Movement.RayAabb(origin,dir,
                     new Vector3(p.pos.x-.19f,neck,p.pos.z-.19f),
