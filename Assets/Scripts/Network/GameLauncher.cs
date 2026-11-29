@@ -13,6 +13,7 @@ namespace SaltLine
     [Serializable] public class RoomReply
     {
         public bool ok,relayAvailable;
+        public RoomOverlay overlay;
         public string error,code,token,map,hostIp,phase,challenge,punchTicket;
         public int port,capacity,players,punchPort;
     }
@@ -28,21 +29,18 @@ namespace SaltLine
     [Serializable] public class RoomRequest { public string name,map;public int capacity,port,protocol;public bool listed=true,confirmRoster=true,relayCapable=true; }
     [Serializable] public class TokenRequest {public string name,token;public int protocol;}
     [Serializable] public class ApproveMemberRequest {public string token,member;}
-    [Serializable] public class HostHeartbeat {public string token;public string[] connected;public int probePort;}
+    [Serializable] public class HostHeartbeat {public string token;public string[] connected;public int probePort;public bool ready;}
 
     // Gameplay always runs on the room host, including when packets are relayed.
     public sealed partial class GameLauncher : MonoBehaviour
     {
-        public const int NetworkProtocol=7;
+        public const int NetworkProtocol=8;
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
         private const string CoordinatorIp="156.254.6.107";
         private const string CoordinatorUrl="https://"+CoordinatorIp+"/gameapi";
         public ushort GamePort=7777;
         const string PlayerNameKey="lobbyPlayerNameV2";
-        const string ConnectionModeKey="lobbyConnectionMode";
-        enum ConnectionMode { AutomaticDirect, HolePunch, HostPort, Relay }
-        ConnectionMode joinMode;
         string activeConnectionLabel="";
         private string nameText="",codeText="";
         private string PlayerName => string.IsNullOrWhiteSpace(nameText)?"玩家":nameText.Trim();
@@ -50,6 +48,8 @@ namespace SaltLine
         private string roomCode="",roomToken="",hostAddress="";
         private string loadingStage="正在准备地图";
         private int loadingPercent;
+        private float loadingStartedAt;
+        private bool loadingMap;
 
         [Serializable]
         sealed class ClientConfig
@@ -80,15 +80,32 @@ namespace SaltLine
 
         void SetLoadingStage(int percent,string stage)
         {
-            loadingPercent=percent;
+            if(percent==0)loadingStartedAt=Time.realtimeSinceStartup;
+            loadingPercent=Mathf.Clamp(percent,0,100);
             loadingStage=stage;
+        }
+
+        IEnumerator PrepareMap(int index,int from,int to)
+        {
+            loadingMap=true;
+            try
+            {
+                SetLoadingStage(from,"地图加载中 · 准备本地场景");
+                yield return new WaitForEndOfFrame();
+                SetLoadingStage(from,"地图加载中 · 生成场景与碰撞体");
+                yield return new WaitForEndOfFrame();
+                WorldFactory.Instance.Build(index);
+                SetLoadingStage(to,"地图加载中 · 准备首帧画面");
+                yield return new WaitForEndOfFrame();
+            }
+            finally { loadingMap=false; }
         }
         private ushort roomPort;
         private int mapIndex=0,capacity=8,settingsTab;
         private bool listed=true,showSettings=false,showPause=false,busy=false;
-        private bool reconnecting=false,shouldReconnect=false;
+        private bool reconnecting=false,shouldReconnect=false,hostReady=false;
         private Coroutine heartbeatRoutine, reconnectRoutine;
-        private UdpPunch punch;
+        private readonly IntegratedRoomNetwork integratedNetwork=new IntegratedRoomNetwork();
         private string directFailure;
         private RoomLatency hostProbe;
         private float gamePing;
@@ -155,7 +172,7 @@ namespace SaltLine
             if(Instance==this)Instance=null;
             if(manager!=null)manager.OnClientDisconnectCallback-=ClientDisconnected;
             hostProbe?.Dispose();
-            StopPunch();
+            integratedNetwork.Dispose();
             ReleaseMapPreviews();
             if(menuSkin!=null)Destroy(menuSkin);
             if(scopeMask!=null)Destroy(scopeMask);
@@ -232,81 +249,31 @@ namespace SaltLine
                 }
                 yield return new WaitForSecondsRealtime(2f);
             }
-            StopPunch();
+            integratedNetwork.Dispose();
             status="超过 45 秒重连窗口，需重新加入房间";
             reconnectRoutine=null;
             reconnecting=false;
             shouldReconnect=false;
         }
 
-        void StartPunch(RoomReply room,bool host,bool relay=false)
-        {
-            StopPunch();
-            punch=UdpPunch.Start(CoordinatorIp,room.punchPort,room.punchTicket,host,GamePort,
-                host?room.relayAvailable:relay);
-        }
-
-        void StopPunch()
-        {
-            punch?.Dispose();
-            punch=null;
-        }
-
         IEnumerator ConnectToHost(RoomReply room,float until)
         {
-            directFailure="无法连接房主，请重试";
+            directFailure="";
             activeConnectionLabel="";
-            var config=clientConfig;
-            bool relay=joinMode==ConnectionMode.Relay;
-            if(relay && !room.relayAvailable)
+            SetLoadingStage(40,"正在自动连接房间，首次使用请允许系统连接请求");
+            yield return integratedNetwork.Start(room.overlay,Mathf.Min(until,Time.realtimeSinceStartup+25f),
+                stage=>SetLoadingStage(stage=="permission"?40:55,stage=="permission"?
+                    "等待系统联机授权":"正在建立房间网络"));
+            if(!integratedNetwork.Ready)
             {
-                directFailure="此房间未启用服务器中继，请在联机设置中选择直连";
+                directFailure=integratedNetwork.Failure;
                 yield break;
             }
-            if(joinMode!=ConnectionMode.HostPort)
-                yield return ConnectViaPunch(room,until,config,relay);
-            if(manager.IsConnectedClient || joinMode==ConnectionMode.HolePunch || relay)yield break;
-            if(Time.realtimeSinceStartup>=until)yield break;
-
-            SetLoadingStage(85,"正在尝试房主端口");
-            if(joinMode==ConnectionMode.HostPort)directFailure="房主端口无法连接";
-            yield return TryTransport(hostAddress,roomPort,until,config.transportTimeoutSeconds);
-            if(manager.IsConnectedClient)activeConnectionLabel="房主端口";
-        }
-
-        IEnumerator ConnectViaPunch(RoomReply room,float until,ClientConfig config,bool relay)
-        {
-            StartPunch(room,false,relay);
-            if(punch!=null)
-            {
-                SetLoadingStage(40,"正在联系 UDP 协调服务");
-                float deadline=Mathf.Min(until,Time.realtimeSinceStartup+config.udpHandshakeSeconds);
-                while(!punch.Ready && Time.realtimeSinceStartup<deadline)
-                {
-                    if(punch.PeerIntroduced)SetLoadingStage(70,relay?"正在验证中继通道":"已取得房主地址，正在验证直连");
-                    else if(punch.CoordinatorReached)SetLoadingStage(55,"协调服务已响应，正在等房主地址");
-                    else if(punch.RegistrationSent)SetLoadingStage(50,"已发出 UDP 注册，正在等确认");
-                    else if(punch.ChallengeReceived)SetLoadingStage(45,"已收到 UDP 挑战，正在发送注册");
-                    yield return null;
-                }
-                if(punch.Ready && Time.realtimeSinceStartup<until)
-                {
-                    SetLoadingStage(85,relay?"中继通道已验证，正在加入对局":"UDP 直连已验证，正在加入对局");
-                    directFailure=relay?"中继已连通，但房主未完成对局连接":"已建立直连，但未能完成房间连接";
-                    yield return TryTransport("127.0.0.1",punch.LocalPort,until,config.transportTimeoutSeconds);
-                    if(manager.IsConnectedClient)
-                    {
-                        activeConnectionLabel=relay?"服务器中继":"UDP 打洞";
-                        yield break;
-                    }
-                }
-                else if(!punch.CoordinatorReached)directFailure=punch.RegistrationFailure;
-                else if(!punch.PeerIntroduced)directFailure="未收到房主的 UDP 直连地址";
-                else directFailure=relay?"未能通过中继收到房主应答":"双方网络未打通 UDP 直连";
-                StopPunch();
-            }
-            else directFailure=relay?"无法启动中继连接":room.punchPort==0
-                ?"服务器未启用 UDP 打洞":"无法启动 UDP 打洞";
+            SetLoadingStage(75,"正在建立玩家连接");
+            directFailure="房主连接未建立，请检查双方网络后重试";
+            yield return TryTransport(room.overlay.hostAddress,roomPort,until,20);
+            if(manager.IsConnectedClient)activeConnectionLabel="自动组网";
+            else integratedNetwork.Dispose();
         }
 
         IEnumerator TryTransport(string address,ushort port,float until,int timeoutSeconds)
@@ -352,6 +319,7 @@ namespace SaltLine
         {
             if(busy||manager.IsListening)return;
             Practice=!online;
+            hostReady=false;
             roomToken="";
             capacity=online?Mathf.Clamp(capacity,2,8):8;
             busy=true;
@@ -361,15 +329,21 @@ namespace SaltLine
 
         IEnumerator BeginHost()
         {
-            yield return new WaitForEndOfFrame();
-            WorldFactory.Instance.Build(mapIndex);
-            SetLoadingStage(50,"正在启动对局");
+            yield return PrepareMap(mapIndex,0,45);
+            if(!Practice)
+            {
+                // Create transport sockets after the app's VPN route is installed.
+                yield return PrepareOnlineHost();
+                if(!integratedNetwork.Ready)yield break;
+            }
+            SetLoadingStage(80,"正在启动对局");
             yield return new WaitForEndOfFrame();
             ConfigureHost();
             if(!manager.StartHost())
             {
-                status=Practice?"训练启动失败":"主机启动失败";
-                busy=false;
+                string failure=Practice?"训练启动失败":"主机启动失败";
+                LeaveGame();
+                status=failure;
                 yield break;
             }
             yield return AfterHostStarted(!Practice);
@@ -381,36 +355,72 @@ namespace SaltLine
                 yield return null;
             if(NetworkRound.Instance==null||!NetworkRound.Instance.IsSpawned)
             {
-                manager.Shutdown();
+                LeaveGame();
                 status="对局初始化超时，请重试";
-                busy=false;
                 yield break;
             }
             NetworkRound.Instance.ConfigureHost(mapIndex);
+            hostReady=online;
             if(!online)
             {
                 NetworkRound.Instance?.StartMatch();busy=false;status="单人训练";yield break;
             }
-            SetLoadingStage(80,"正在向大厅发布房间");
+            SetLoadingStage(95,"正在发布可加入房间");
+            bool published=false;
+            yield return Post($"/v1/rooms/{roomCode}/heartbeat",
+                new HostHeartbeat{token=roomToken,connected=Array.Empty<string>(),ready=true},
+                reply=>published=reply!=null && reply.ok && reply.phase=="lobby");
+            if(!published)
+            {
+                LeaveGame();
+                status="房间发布未完成，请重新创建";
+                yield break;
+            }
+            SetLoadingStage(100,"房间已就绪");
+            busy=false;
+        }
+
+        IEnumerator PrepareOnlineHost()
+        {
+            SetLoadingStage(50,"正在向大厅发布房间");
+            RoomReply hostRoom=null;
             bool registered=false;
+            string publishFailure="未能发布房间，请检查连接后重试";
             var req=new RoomRequest{name=PlayerName,map=Arenas.Id(mapIndex),capacity=capacity,port=GamePort,listed=listed,protocol=NetworkProtocol};
             yield return Post("/v1/rooms",req,reply=>{
-                if(reply==null||!reply.ok) return;
+                if(reply==null||!reply.ok)
+                {
+                    if(reply!=null && reply.error=="integrated networking unavailable")
+                        publishFailure="大厅尚未部署内置组网服务";
+                    return;
+                }
                 registered=true;
                 creatingRoom=false;
                 roomCode=reply.code;roomToken=reply.token;
-                StartPunch(reply,true);
-                if(GamePort<ushort.MaxValue) hostProbe=RoomLatency.Start(GamePort+1,roomToken);
+                hostRoom=reply;
                 status="房间 "+roomCode+" 已创建，等待至少一位玩家加入";
                 heartbeatRoutine=StartCoroutine(HeartbeatLoop());
             });
+            if(registered)
+            {
+                SetLoadingStage(60,"正在自动连接房间，首次使用请允许系统连接请求");
+                yield return integratedNetwork.Start(hostRoom.overlay,Time.realtimeSinceStartup+30f,
+                    stage=>SetLoadingStage(stage=="permission"?60:70,stage=="permission"?
+                        "等待系统联机授权":"正在建立房间网络"));
+                if(!integratedNetwork.Ready)
+                {
+                    string failure=integratedNetwork.Failure;
+                    LeaveGame();
+                    status=failure;
+                    yield break;
+                }
+            }
             if(!registered)
             {
-                manager.Shutdown();
-                status="未能发布房间，请检查连接后重试";
+                status=publishFailure;
                 creatingRoom=false;
+                busy=false;
             }
-            busy=false;
         }
         void JoinRoom(string code)
         {
@@ -422,7 +432,6 @@ namespace SaltLine
                 codeEntry=false;
                 return;
             }
-            joinMode=SavedConnectionMode;
             busy=true;Practice=false;
             SetLoadingStage(0,"正在验证房间和版本");
             StartCoroutine(JoinRoutine(code));
@@ -439,8 +448,10 @@ namespace SaltLine
                 {
                     "room full"=>"房间已满",
                     "incompatible version"=>"房间版本不兼容",
+                    "integrated networking unavailable"=>"大厅需要升级自动组网服务",
                     "room missing"=>"房间已关闭",
                     "round already started; resume only"=>"房间已开局",
+                    "room preparing"=>"房主正在准备房间，请稍后加入",
                     _=>"未能加入房间，请重试"
                 };
                 yield break;
@@ -458,11 +469,11 @@ namespace SaltLine
             confirmedPlayers=1;
             roomPort=(ushort)found.port;
             mapIndex=joinedMap;
+            heartbeatRoutine=StartCoroutine(HeartbeatLoop());
             SetLoadingStage(20,"房间已验证，正在生成地图");
-            yield return new WaitForEndOfFrame();
-            WorldFactory.Instance.Build(mapIndex);
+            yield return PrepareMap(mapIndex,20,35);
             shouldReconnect=false;
-            yield return ConnectToHost(found,Time.realtimeSinceStartup+clientConfig.udpHandshakeSeconds+2*clientConfig.transportTimeoutSeconds+2);
+            yield return ConnectToHost(found,Time.realtimeSinceStartup+40f);
             if(!manager.IsConnectedClient)
             {
                 LeaveGame();
@@ -470,9 +481,9 @@ namespace SaltLine
                 yield break;
             }
             shouldReconnect=true;
+            SetLoadingStage(100,"已连接房主");
             busy=false;
             status="";
-            heartbeatRoutine=StartCoroutine(HeartbeatLoop());
         }
         void StartOnlineMatch()
         {
@@ -484,7 +495,7 @@ namespace SaltLine
         }
         IEnumerator HeartbeatLoop()
         {
-            while(manager.IsListening && roomCode!="" && roomToken!="")
+            while((manager.IsListening || (busy && !Practice)) && roomCode!="" && roomToken!="")
             {
                 object request=new TokenRequest{token=roomToken};
                 if(manager.IsHost)
@@ -492,7 +503,7 @@ namespace SaltLine
                     var connected=new List<string>(capacity);
                     foreach(ulong client in manager.ConnectedClientsIds)
                         if(RejoinState.TryGetToken(client,out string token))connected.Add(token);
-                    request=new HostHeartbeat{token=roomToken,connected=connected.ToArray(),probePort=hostProbe==null?0:GamePort+1};
+                    request=new HostHeartbeat{token=roomToken,connected=connected.ToArray(),probePort=hostProbe==null?0:GamePort+1,ready=hostReady};
                 }
                 yield return Post($"/v1/rooms/{roomCode}/heartbeat",request,reply=>
                 {
@@ -548,13 +559,13 @@ namespace SaltLine
         }
         void LeaveGame()
         {
-            shouldReconnect=false;reconnecting=false;
+            shouldReconnect=false;reconnecting=false;hostReady=false;
             if(reconnectRoutine!=null)
             {
                 StopCoroutine(reconnectRoutine);
                 reconnectRoutine=null;
             }
-            StopPunch();
+            integratedNetwork.Dispose();
             hostProbe?.Dispose();
             hostProbe=null;
             if(heartbeatRoutine!=null)
@@ -591,7 +602,6 @@ namespace SaltLine
         {
             GameSettings.RefreshResolution();
             if(manager==null)return;
-            punch?.Tick(Time.realtimeSinceStartupAsDouble);
             bool listening=manager.IsListening;
             CombatAudio.SetScene(WorldFactory.Instance.Index,listening && !busy && !WaitingForMatch);
             if(manager.IsConnectedClient && !manager.IsHost && Time.unscaledTime>=samplePingAt)
@@ -830,7 +840,7 @@ namespace SaltLine
             var weapon=Weapons.Get(state.weapon);
             if(gamePing>0)
                 GUI.Label(new Rect(w-167,65,145,25),
-                    $"{(joinMode==ConnectionMode.Relay?"中继":"直连")} {Mathf.RoundToInt(gamePing)} ms",rightValueStyle);
+                    $"网络 {Mathf.RoundToInt(gamePing)} ms",rightValueStyle);
 
             float left=w-padding-179f;
             float ammoY=h-panelHeight-14f;
@@ -952,8 +962,8 @@ namespace SaltLine
 
         IEnumerator ChangeMap()
         {
-            yield return new WaitForEndOfFrame();
-            WorldFactory.Instance.Build(mapIndex);
+            yield return PrepareMap(mapIndex,0,95);
+            SetLoadingStage(100,"地图已就绪");
             busy=false;
         }
 
