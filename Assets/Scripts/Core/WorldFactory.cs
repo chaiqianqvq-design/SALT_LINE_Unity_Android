@@ -342,6 +342,7 @@ namespace SaltLine
             go.transform.SetParent(parent,false);
             go.transform.localPosition=center;
             var probe=go.AddComponent<ReflectionProbe>();
+            probe.cullingMask&=~(1<<28);
             probe.mode=ReflectionProbeMode.Realtime;
             probe.refreshMode=ReflectionProbeRefreshMode.OnAwake;
             probe.timeSlicingMode=ReflectionProbeTimeSlicingMode.IndividualFaces;
@@ -353,7 +354,7 @@ namespace SaltLine
             if(importance>0)
             {
                 probe.blendDistance=3f;
-                probe.cullingMask&=~(1<<29);
+                probe.cullingMask&=~((1<<29)|(1<<28));
             }
             return probe;
         }

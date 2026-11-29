@@ -11,13 +11,19 @@
       "spawns": 8,
       "width": 64,
       "depth": 52
+    },
+    "dry-channel": {
+      "solids": 27,
+      "spawns": 8,
+      "width": 60,
+      "depth": 54
     }
   },
   "models": {
-    "total": 13,
+    "total": 22,
     "animated": [
-      "street-operative.glb",
-      "operative.glb"
+      "operative.glb",
+      "street-operative.glb"
     ]
   },
   "weapons": {
@@ -49,11 +55,11 @@
     }
   },
   "textures": {
-    "convertedPngCount": 46,
+    "convertedPngCount": 51,
     "sourceWebPCount": 36,
     "ultraOriginalCount": 15
   },
-  "cs_files": 11,
+  "cs_files": 22,
   "issueCount": 0,
   "issues": [],
   "status": "PASS"

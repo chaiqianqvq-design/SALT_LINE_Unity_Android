@@ -169,6 +169,7 @@ namespace SaltLine
                 var urpCam=cameraObject.GetComponent<UniversalAdditionalCameraData>();
                 if(urpCam==null)urpCam=cameraObject.AddComponent<UniversalAdditionalCameraData>();
                 urpCam.renderPostProcessing=true;
+                cameraObject.AddComponent<AtmosphericScattering>();
                 var weaponView=new GameObject("ViewModelCamera");
                 weaponView.transform.SetParent(cameraObject.transform,false);
                 weaponCam=weaponView.AddComponent<Camera>();

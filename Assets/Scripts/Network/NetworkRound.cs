@@ -11,8 +11,10 @@ namespace SaltLine
         public NetworkVariable<int> Phase = new NetworkVariable<int>(0); // 0 lobby, 1 live, 2 ended
         public NetworkVariable<int> Tick = new NetworkVariable<int>(0);
         public NetworkVariable<int> Winner = new NetworkVariable<int>(-1);
+        public NetworkVariable<int> DurationSeconds = new NetworkVariable<int>(240);
+        public NetworkVariable<int> KillTarget = new NetworkVariable<int>(12);
         private float elapsed;
-        public int SecondsLeft => Mathf.Max(0,(Rulebook.MatchTicks-Tick.Value)/Rulebook.TickRate);
+        public int SecondsLeft => Mathf.Max(0,DurationSeconds.Value-Tick.Value/Rulebook.TickRate);
         void Awake() { Instance=this; }
         public override void OnNetworkSpawn()
         {
@@ -23,10 +25,12 @@ namespace SaltLine
         }
         public override void OnNetworkDespawn() { ArenaIndex.OnValueChanged -= MapChanged; }
         void MapChanged(int before,int after) { WorldFactory.Instance?.Build(after); }
-        public void ConfigureHost(int map)
+        public void ConfigureHost(int map,int seconds=240,int kills=12)
         {
             if(!IsServer) return;
-            ArenaIndex.Value=map;
+            ArenaIndex.Value=Mathf.Clamp(map,0,Arenas.Count-1);
+            DurationSeconds.Value=Mathf.Clamp(seconds,60,1800);
+            KillTarget.Value=Mathf.Clamp(kills,5,100);
             Phase.Value=0;Tick.Value=0;Winner.Value=-1;
             WorldFactory.Instance?.Build(map);
         }
@@ -44,11 +48,11 @@ namespace SaltLine
         {
             if(!IsSpawned || !IsServer || Phase.Value!=1) return;
             Tick.Value++;
-            if(Tick.Value>=Rulebook.MatchTicks) Finish();
+            if(Tick.Value>=DurationSeconds.Value*Rulebook.TickRate) Finish();
         }
         public void CheckWinner(NetworkFpsActor actor)
         {
-            if(IsServer && Phase.Value==1 && actor.State.kills>=Rulebook.WinningKills) Finish();
+            if(IsServer && Phase.Value==1 && actor.State.kills>=KillTarget.Value) Finish();
         }
         void Finish()
         {

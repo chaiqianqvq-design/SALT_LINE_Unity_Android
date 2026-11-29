@@ -145,9 +145,9 @@ public static class SaltLineSetup
 
         var ultraRenderer=LoadOrCreateRenderer("SaltLineUltraRenderer");
         ConfigureAmbientOcclusion(ultraRenderer,true,"Medium","Medium","Depth",1.62f,.077f);
-        ConfigureEnhancedPipeline(4,medium,ultraRenderer,2048,50f,3);
-        ConfigureEnhancedPipeline(5,medium,ultraRenderer,2048,58f,3);
-        ConfigureEnhancedPipeline(6,medium,ultraRenderer,2048,64f,4);
+        ConfigureEnhancedPipeline(4,medium,ultraRenderer,2048,46f,2);
+        ConfigureEnhancedPipeline(5,medium,ultraRenderer,2048,50f,2);
+        ConfigureEnhancedPipeline(6,medium,ultraRenderer,2048,54f,2);
     }
 
     static void ConfigureEnhancedPipeline(int index,UniversalRenderPipelineAsset medium,
@@ -165,7 +165,7 @@ public static class SaltLineSetup
         serialized.ApplyModifiedPropertiesWithoutUndo();
         preset.mainLightShadowmapResolution=shadowResolution;
         preset.additionalLightsShadowmapResolution=index>=5?1024:512;
-        preset.msaaSampleCount=index==6?4:2;
+        preset.msaaSampleCount=2;
         preset.shadowDistance=shadowDistance;
         preset.shadowCascadeCount=cascades;
         EditorUtility.SetDirty(preset);
@@ -446,6 +446,7 @@ public static class SaltLineSetup
     }
     static void ConfigureCamera(Camera c)
     {
+        if(c.GetComponent<SaltLine.AtmosphericScattering>()==null)c.gameObject.AddComponent<SaltLine.AtmosphericScattering>();
         c.allowHDR=true;
         c.allowMSAA=true;
         var d=c.GetComponent<UniversalAdditionalCameraData>();
@@ -470,6 +471,12 @@ public static class SaltLineSetup
         cc.postExposure.Override(high?.26f:.16f);
         cc.contrast.Override(high?7f:4f);
         cc.saturation.Override(high?12f:6f);
+        if(!profile.TryGet<DepthOfField>(out var dof))dof=profile.Add<DepthOfField>(true);
+        dof.mode.Override(DepthOfFieldMode.Gaussian);
+        dof.gaussianStart.Override(12f);
+        dof.gaussianEnd.Override(40f);
+        dof.gaussianMaxRadius.Override(.7f);
+        dof.active=false;
         if(!profile.TryGet<Vignette>(out var vignette))vignette=profile.Add<Vignette>(true);
         vignette.intensity.Override(high?.06f:.03f);
         vignette.smoothness.Override(.25f);

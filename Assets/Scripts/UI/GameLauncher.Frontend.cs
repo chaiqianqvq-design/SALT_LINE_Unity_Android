@@ -395,7 +395,7 @@ namespace SaltLine
         void DrawRoomDialog(float w, float h)
         {
             float width = Mathf.Min(w - 48, creatingRoom ? 860 : 520);
-            var rect = new Rect((w - width) * .5f, 106, width, creatingRoom ? 475 : 316);
+            var rect = new Rect((w - width) * .5f, 106, width, creatingRoom ? 550 : 316);
             PanelFrame(rect, Panel, Edge);
             Fill(new Rect(rect.x, rect.y, width, 2), Accent);
             float x = rect.x + 22, y = rect.y + 16, inner = width - 44;
@@ -441,6 +441,12 @@ namespace SaltLine
             GUI.Label(new Rect(x, y + 331, 114, 35), $"人数上限  {capacity}", captionStyle);
             capacity = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(x + 118, y + 340, inner * .32f, 24), capacity, 2, 8));
             listed = GUI.Toggle(new Rect(rect.xMax - 143, y + 331, 115, 35), listed, "公开房间");
+            GUI.Label(new Rect(x,y+373,112,32),$"时长 {roomMinutes} 分",captionStyle);
+            if(GUI.Button(new Rect(x+112,y+373,42,32),"−",quietStyle))roomMinutes=Mathf.Max(1,roomMinutes-1);
+            if(GUI.Button(new Rect(x+158,y+373,42,32),"+",quietStyle))roomMinutes=Mathf.Min(30,roomMinutes+1);
+            GUI.Label(new Rect(x+inner*.52f,y+373,126,32),$"击杀目标 {roomKillTarget}",captionStyle);
+            if(GUI.Button(new Rect(x+inner*.52f+128,y+373,42,32),"−",quietStyle))roomKillTarget=Mathf.Max(5,roomKillTarget-1);
+            if(GUI.Button(new Rect(x+inner*.52f+174,y+373,42,32),"+",quietStyle))roomKillTarget=Mathf.Min(100,roomKillTarget+1);
             if (GUI.Button(new Rect(x, rect.yMax - 69, inner, 49), "创建房间", primaryStyle))
             {
                 SavePlayerName();
@@ -489,7 +495,7 @@ namespace SaltLine
             GUI.Label(new Rect(40, 20, 240, 46), "准备房间", sectionStyle);
             if (GUI.Button(new Rect(w - 135, 17, 111, 46), "离开房间", quietStyle)) LeaveGame();
             float width = Mathf.Min(w - 48, 496);
-            var panel = new Rect(24, h - 276, width, 252);
+            var panel = new Rect(24, h - 312, width, 288);
             PanelFrame(panel, Panel, Edge);
             Fill(new Rect(panel.x, panel.y, 3, panel.height), Accent);
             float x = panel.x + 19, y = panel.y + 17;
@@ -510,8 +516,11 @@ namespace SaltLine
                 GUI.enabled = wasEnabled;
             }
             else GUI.Label(new Rect(x, y + 159, width - 38, 44), "等待房主开始", sectionStyle);
-            if (status == "房间码已复制")
-                GUI.Label(new Rect(x, y + 207, width - 38, 26), status, captionStyle);
+            var rules=NetworkRound.Instance;
+            if(rules!=null && rules.IsSpawned)
+                GUI.Label(new Rect(x,y+207,width-38,26),$"时长 {rules.DurationSeconds.Value/60} 分钟 · 击杀目标 {rules.KillTarget.Value}",captionStyle);
+            if(status=="房间码已复制")
+                GUI.Label(new Rect(x,y+238,width-38,26),status,captionStyle);
         }
 
         void DrawSettingsPanel(float w, float h)
@@ -532,8 +541,9 @@ namespace SaltLine
             var nav = new Rect(24, 96, side, h - 120);
             PanelFrame(nav, Panel, Edge);
             GUI.Label(new Rect(nav.x + 16, nav.y + 18, nav.width - 32, 37), "设置", sectionStyle);
+            float tabStep=Mathf.Min(62f,(nav.height-76f)/SettingsTabs.Length);
             for (int i = 0; i < SettingsTabs.Length; i++)
-                if (GUI.Button(new Rect(nav.x + 9, nav.y + 66 + 62 * i, nav.width - 18, 51),
+                if (GUI.Button(new Rect(nav.x + 9, nav.y + 66 + tabStep * i, nav.width - 18, tabStep-8),
                     SettingsTabs[i], i == settingsTab ? selectedStyle : navStyle))
                     settingsTab = i;
             var panel = new Rect(nav.xMax + 16, nav.y, w - nav.xMax - 40, nav.height);
@@ -548,6 +558,7 @@ namespace SaltLine
                 case 3: DrawGyroSettings(); break;
                 case 4: DrawAudioSettings(); break;
                 case 5: DrawConnectionSettings(); break;
+                case 6: DrawEffectsSettings(); break;
                 default: DrawGraphicsSettings(); break;
             }
             GUILayout.EndArea();

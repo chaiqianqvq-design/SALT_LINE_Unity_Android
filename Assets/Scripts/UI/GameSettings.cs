@@ -71,6 +71,21 @@ namespace SaltLine
                 ApplyFrameRate();
             }
         }
+        public static int AntiAliasing
+        {
+            get => Mathf.Clamp(PlayerPrefs.GetInt("antiAliasing",0),0,2);
+            set { PlayerPrefs.SetInt("antiAliasing",Mathf.Clamp(value,0,2)); PlayerPrefs.Save(); }
+        }
+        public static bool VolumetricLighting
+        {
+            get => PlayerPrefs.GetInt("volumetricLighting",0)==1;
+            set { PlayerPrefs.SetInt("volumetricLighting",value?1:0); PlayerPrefs.Save(); }
+        }
+        public static bool DepthOfField
+        {
+            get => PlayerPrefs.GetInt("depthOfField",0)==1;
+            set { PlayerPrefs.SetInt("depthOfField",value?1:0); PlayerPrefs.Save(); }
+        }
         public static bool HighQuality => Quality>=2;
         public static int Quality
         {

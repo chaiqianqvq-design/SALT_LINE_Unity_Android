@@ -7,6 +7,7 @@ using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 using UnityEngine.Networking;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace SaltLine
 {
@@ -34,7 +35,7 @@ namespace SaltLine
     // Gameplay always runs on the room host, including when packets are relayed.
     public sealed partial class GameLauncher : MonoBehaviour
     {
-        public const int NetworkProtocol=8;
+        public const int NetworkProtocol=9;
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
         private const string CoordinatorIp="156.254.6.107";
@@ -102,6 +103,7 @@ namespace SaltLine
         }
         private ushort roomPort;
         private int mapIndex=0,capacity=8,settingsTab;
+        private int roomMinutes=4,roomKillTarget=12;
         private bool listed=true,showSettings=false,showPause=false,busy=false;
         private bool reconnecting=false,shouldReconnect=false,hostReady=false;
         private Coroutine heartbeatRoutine, reconnectRoutine;
@@ -122,7 +124,7 @@ namespace SaltLine
         private Volume highGrade;
         private float frameSampleSeconds;
         private int frameSampleCount, measuredFps;
-        private static readonly string[] SettingsTabs={"画面","视角","按键","陀螺仪","声音","联机"};
+        private static readonly string[] SettingsTabs={"画面","视角","按键","陀螺仪","声音","联机","特效"};
         private static readonly string[] PressModes={"点击","长按","混合"};
         private static readonly string[] GyroModes={"关闭","开镜时","始终开启"};
         private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
@@ -361,7 +363,7 @@ namespace SaltLine
                 status="对局初始化超时，请重试";
                 yield break;
             }
-            NetworkRound.Instance.ConfigureHost(mapIndex);
+            NetworkRound.Instance.ConfigureHost(mapIndex,roomMinutes*60,roomKillTarget);
             hostReady=online;
             if(!online)
             {
@@ -603,6 +605,7 @@ namespace SaltLine
         void Update()
         {
             GameSettings.RefreshResolution();
+            UpdateDepthOfField();
             if(manager==null)return;
             bool listening=manager.IsListening;
             CombatAudio.SetScene(WorldFactory.Instance.Index,listening && !busy && !WaitingForMatch);
@@ -1000,6 +1003,15 @@ namespace SaltLine
             PlayerPrefs.Save();
         }
 
+        void UpdateDepthOfField()
+        {
+            bool enabled=GameSettings.DepthOfField;
+            if(depthVolumes==null)depthVolumes=FindObjectsByType<Volume>(FindObjectsSortMode.None);
+            foreach(var volume in depthVolumes)
+                if(volume!=null && volume.profile.TryGet<DepthOfField>(out var dof))dof.active=enabled;
+        }
+        private Volume[] depthVolumes;
+
         void DrawGraphicsSettings()
         {
             GUILayout.Label("画质",sectionStyle);
@@ -1035,6 +1047,20 @@ namespace SaltLine
                 if(SettingsOption(fps.ToString(),GameSettings.Fps==fps)&&GameSettings.Fps!=fps)
                     GameSettings.Fps=fps;
             GUILayout.EndHorizontal();
+        }
+
+        void DrawEffectsSettings()
+        {
+            GUILayout.Label("全局特效",sectionStyle);
+            bool depth=SwitchRow("全局景深",GameSettings.DepthOfField);
+            if(depth!=GameSettings.DepthOfField)GameSettings.DepthOfField=depth;
+            bool scattering=SwitchRow("全局体积光",GameSettings.VolumetricLighting);
+            if(scattering!=GameSettings.VolumetricLighting)GameSettings.VolumetricLighting=scattering;
+            GUILayout.Space(12);
+            GUILayout.Label("抗锯齿",sectionStyle);
+            int aa=ModeRow("边缘平滑",new[]{"MSAA 2×","FXAA","SMAA"},GameSettings.AntiAliasing);
+            if(aa!=GameSettings.AntiAliasing)GameSettings.AntiAliasing=aa;
+            GUILayout.Label("FXAA 开销较低；SMAA 保留更多细节。后处理抗锯齿与 MSAA 不叠加。",captionStyle);
         }
 
         void DrawViewSettings()
