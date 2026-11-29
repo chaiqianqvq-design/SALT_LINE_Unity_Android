@@ -35,7 +35,7 @@ namespace SaltLine
     // Gameplay always runs on the room host, including when packets are relayed.
     public sealed partial class GameLauncher : MonoBehaviour
     {
-        public const int NetworkProtocol=9;
+        public const int NetworkProtocol=8;
         public static GameLauncher Instance {get;private set;}
         public static bool Practice {get;private set;}
         private const string CoordinatorIp="156.254.6.107";
@@ -163,7 +163,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=9;
+            manager.NetworkConfig.ProtocolVersion=10;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
