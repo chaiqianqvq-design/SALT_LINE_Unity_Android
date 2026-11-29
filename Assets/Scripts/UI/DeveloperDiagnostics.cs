@@ -12,7 +12,8 @@ namespace SaltLine
         int level,botLevel=1,requestId;
         bool checkedSession,busy,canAddBot,statsAllowed,statsForced,statsLocal;
         float retryAt,lastOk,latency;
-        bool StatsActive=>level>0&&statsAllowed&&(statsForced||statsLocal);
+        bool connectionDelayed;
+        bool StatsActive=>!connectionDelayed&&level>0&&statsAllowed&&(statsForced||statsLocal);
         Rect window;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -23,6 +24,7 @@ namespace SaltLine
         }
         public static void SettingsGesture(Rect title)
         {
+            if(Visible||!GUI.enabled){heldAt=-1f;return;}
             var e=Event.current;
             if(e.type==EventType.MouseDown && e.button==0 && title.Contains(e.mousePosition))
             {heldAt=Time.unscaledTime;heldPosition=e.mousePosition;}
@@ -39,13 +41,13 @@ namespace SaltLine
             string current=game==null?"":game.AuthorizationRoom;
             if(current!=activeRoom)
             {
-                activeRoom=current;requestId++;ClearAccess();busy=false;retryAt=0;ack="";accessStatus="";
+                activeRoom=current;requestId++;ClearAccess();busy=false;retryAt=0;ack="";connectionDelayed=false;accessStatus=current.Length==0&&Visible?"正在恢复房间连接":"";
             }
             if(current.Length==0)return;
             if(!checkedSession){session=game.LoadRoomAuthorization();checkedSession=true;}
             if(!Application.isFocused)return;
-            if(level>0 && Time.unscaledTime-lastOk>8f)
-            {ClearAccess();Visible=false;accessStatus="授权连接已失效";}
+            if(level>0 && Time.unscaledTime-lastOk>18f && !connectionDelayed)
+            {connectionDelayed=true;accessStatus="授权同步暂时中断 正在重试";}
             if(busy || Time.unscaledTime<retryAt)return;
             busy=true;
             int id=++requestId;
@@ -55,11 +57,13 @@ namespace SaltLine
                 busy=false;retryAt=Time.unscaledTime+1.8f;
                 if(reply==null||!reply.ok)
                 {
-                    if(reply!=null&&level>0){ClearAccess();Visible=false;}
+                    if(level>0&&(Visible||Time.unscaledTime-lastOk>18f))
+                    {connectionDelayed=true;accessStatus="授权同步暂时中断 正在重试";}
                     return;
                 }
                 lastOk=Time.unscaledTime;latency=(lastOk-started)*1000f;
-                if(level>0 && reply.level==0){Visible=false;accessStatus="授权已停用";}
+                if(connectionDelayed){connectionDelayed=false;accessStatus="授权已恢复";}
+                if(level>0 && reply.level==0)accessStatus="授权已停用";
                 level=reply.level;canAddBot=reply.canAddBot;statsAllowed=reply.netStats;statsForced=reply.forceStats;
                 if(level==0)statsLocal=false;
                 if(level>0&&!string.IsNullOrEmpty(reply.notice)&&reply.notice!=ack)
@@ -75,7 +79,7 @@ namespace SaltLine
         }
         void Request(bool redeem,bool bot)
         {
-            if(busy || activeRoom.Length==0 || (bot && !canAddBot))return;
+            if(busy || activeRoom.Length==0 || (bot && (!canAddBot||connectionDelayed)))return;
             var game=GameLauncher.Instance;
             if(game==null)return;
             if(redeem&&code.Trim().Length!=32){accessStatus="授权码应为 32 个字符";return;}
@@ -93,7 +97,8 @@ namespace SaltLine
                 }
                 if(redeem)
                 {
-                    session=reply.session??"";code="";
+                    session=reply.session??"";code="";Visible=true;
+                    statsAllowed=reply.netStats;statsForced=reply.forceStats;connectionDelayed=false;
                     accessStatus=game.SaveRoomAuthorization(session)?"已绑定":"已绑定，但此设备未能记住授权";
                 }
                 level=reply.level;canAddBot=reply.canAddBot;lastOk=Time.unscaledTime;
@@ -117,7 +122,7 @@ namespace SaltLine
         void DrawWindow(int id)
         {
             GUILayout.Space(10);
-            if(activeRoom.Length==0)GUILayout.Label("请先进入通过大厅创建的房间");
+            if(activeRoom.Length==0)GUILayout.Label(string.IsNullOrEmpty(accessStatus)?"请先进入通过大厅创建的房间":accessStatus);
             else
             {
                 GUILayout.Label(level>0?"当前权限："+(level==2?"二级":"一级"):"还没有可用授权");
@@ -134,7 +139,7 @@ namespace SaltLine
                     if(statsForced)GUILayout.Label("网络诊断已由后台开启");
                     else statsLocal=GUILayout.Toggle(statsLocal,"显示授权延迟");
                 }
-                if(level==2 && canAddBot)
+                if(level==2 && canAddBot && !connectionDelayed)
                 {
                     GUILayout.Space(10);GUILayout.Label("添加 AI");
                     botName=GUILayout.TextField(botName,15,GUILayout.Height(34));
@@ -143,7 +148,7 @@ namespace SaltLine
                     if(GUILayout.Button("添加到测试房",GUILayout.Height(36)))Request(false,true);
                     GUI.enabled=old;
                 }
-                else if(level==2)GUILayout.Label("测试工具仅对私密测试房房主开放");
+                else if(level==2 && !connectionDelayed)GUILayout.Label("测试工具仅对私密测试房房主开放");
             }
             GUILayout.FlexibleSpace();
             if(GUILayout.Button("关闭",GUILayout.Height(38)))Visible=false;
