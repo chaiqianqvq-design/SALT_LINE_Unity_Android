@@ -10,7 +10,7 @@ namespace SaltLine
     // Host authoritative at 30Hz. Local remote-client prediction/replay; other players 105ms interpolation.
     // Direct-IP NGO transport is intentionally independent from the Node lobby coordinator.
     [RequireComponent(typeof(NetworkObject))]
-    public class NetworkFpsActor : NetworkBehaviour
+    public partial class NetworkFpsActor : NetworkBehaviour
     {
         private struct Sample { public PlayerState state; public float received; }
         private readonly List<PlayerInput> pending = new List<PlayerInput>(128);
@@ -49,7 +49,7 @@ namespace SaltLine
         public string DisplayCallsign => Callsign.Value.IsEmpty?$"玩家 {OwnerClientId+1}":Callsign.Value.ToString();
         private readonly ViewWeapon[] viewWeapons=new ViewWeapon[Weapons.Count];
         private int shownWeapon=-1, heldWeapon=-1;
-        private Transform rightHand, worldItem;
+        private Transform rightHand,leftHand,worldItem;
         private float viewLift, attackUntil;
         public bool IsCt => (OwnerClientId&1)==0;
         private const float ViewModelFov=58f;
@@ -100,6 +100,7 @@ namespace SaltLine
                 foreach(var bone in visual.GetComponentsInChildren<Transform>(true))
                     {
                         if(bone.name=="hand_R")rightHand=bone;
+                        if(bone.name=="hand_L")leftHand=bone;
                         if(bone.name=="spine_1")upperBody=bone;
                     }
                 characterAnimation=visual.GetComponentInChildren<Animation>();
@@ -111,17 +112,8 @@ namespace SaltLine
                     foreach(AnimationState clip in characterAnimation)
                         clip.wrapMode=clip.name.EndsWith("_shoot")||clip.name.EndsWith("_reload")||
                             clip.name.EndsWith("_jump")?WrapMode.ClampForever:WrapMode.Loop;
-                    // Firearm shoot clips contain additive deltas (including zero pelvis translation).
-                    // Never crossfade them into the full-body locomotion layer.
-                    foreach(AnimationState clip in characterAnimation)
-                        if((clip.name=="rifle_shoot" || clip.name=="pistol_shoot") && upperBody!=null)
-                        {
-                            clip.layer=1;
-                            clip.blendMode=AnimationBlendMode.Additive;
-                            clip.wrapMode=WrapMode.Once;
-                            clip.AddMixingTransform(upperBody,true);
-                            clip.weight=.75f;
-                        }
+                    // Retain source clips, but do not play their additive transform tracks at runtime.
+                    // Third-person recoil is a bounded post-animation rotation instead.
                     characterAnimation.Play("rifle_idle");
                 }
                 foreach(var collider in visual.GetComponentsInChildren<Collider>()) Destroy(collider);
@@ -215,6 +207,7 @@ namespace SaltLine
         }
         void Update()
         {
+            RestoreUpperPose();
             if(!IsSpawned || WorldFactory.Instance==null || WorldFactory.Instance.Arena==null) return;
             if(IsOwner)
             {
@@ -539,10 +532,17 @@ namespace SaltLine
             var holder=new GameObject("Held_"+spec.Model);
             worldItem=holder.transform;
             worldItem.SetParent(rightHand,false);
-            worldItem.localRotation=Quaternion.Euler(spec.Melee?0:10,90,0);
+            worldItem.localRotation=Quaternion.identity;
             worldItem.localScale=Vector3.one*1.11f;
             var item=Instantiate(prefab,worldItem,false);
-            CenterItemOnGrip(item,worldItem,spec.Melee);
+            foreach(var animation in item.GetComponentsInChildren<Animation>(true))
+            {
+                animation.playAutomatically=false;
+                animation.Stop();
+                animation.enabled=false;
+            }
+            if(spec.Melee)CenterItemOnGrip(item,worldItem,true);
+            else AlignWorldFirearm(item,spec);
             ConfigureBodyShadows(item,IsOwner);
             var motion=item.GetComponentInChildren<Animation>();
             if(motion!=null)motion.playAutomatically=false;
@@ -993,18 +993,6 @@ namespace SaltLine
                 }
                 if(!locallyPresentedShots.Contains(sequence))PlayLocalAttack(weapon);
 
-            }
-            else
-            {
-                if(characterAnimation!=null && upperBody!=null && !spec.Melee && State.hp>0)
-                {
-                    string shot=spec.Kind==WeaponClass.Pistol?"pistol_shoot":"rifle_shoot";
-                    if(characterAnimation.GetClip(shot)!=null)
-                    {
-                        characterAnimation[shot].time=0f;
-                        characterAnimation.Play(shot,PlayMode.StopSameLayer);
-                    }
-                }
             }
             if(spec.Melee && !(IsOwner && locallyPresentedShots.Contains(sequence)))CombatAudio.Play(CombatAudio.Cue.Swing,from,IsOwner);
             if(!spec.Melee)
