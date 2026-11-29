@@ -1,0 +1,12 @@
+diff --git a/easytier-contrib/easytier-android-jni/build.rs b/easytier-contrib/easytier-android-jni/build.rs
+index e0b1770..c585541 100644
+--- a/easytier-contrib/easytier-android-jni/build.rs
++++ b/easytier-contrib/easytier-android-jni/build.rs
+@@ -14,4 +14,7 @@ fn main() {
+         exports.display()
+     );
+     println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-libs,ALL");
++    if target_os == "android" {
++        println!("cargo:rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
++    }
+ }
