@@ -17,6 +17,24 @@ namespace SaltLine
         public NetworkVariable<FixedString64Bytes> DeveloperChallenge=new NetworkVariable<FixedString64Bytes>();
         public NetworkVariable<FixedString128Bytes> DeveloperModel=new NetworkVariable<FixedString128Bytes>();
 
+        float classicAccessUntil;
+        bool classicTrainingAllowed;
+
+        internal void RefreshClassicAuthorization(int level,bool training)
+        {
+            if(!IsServer||!IsSpawned||IsBot)return;
+            classicAccessUntil=level>0?Time.realtimeSinceStartup+8f:0f;
+            classicTrainingAllowed=level>0&&training;
+            DeveloperAuthorized.Value=level>0;
+            DeveloperAdmin.Value=level==2;
+            if(!classicTrainingAllowed)DeveloperFlags.Value=0;
+        }
+        void ExpireClassicAuthorization()
+        {
+            if(IsServer&&DeveloperAuthorized.Value&&Time.realtimeSinceStartup>=classicAccessUntil)
+                RefreshClassicAuthorization(0,false);
+        }
+
         void InitializeDeveloper()
         {
             if(IsServer)DeveloperChallenge.Value=new FixedString64Bytes(Guid.NewGuid().ToString("N"));
@@ -54,6 +72,7 @@ namespace SaltLine
         [Rpc(SendTo.Server)]
         void ConfigurePlayerRpc(ulong target,string name,string model,int weapon,int damage,bool restore,RpcParams rpc=default)
         {
+            ExpireClassicAuthorization();
             if(rpc.Receive.SenderClientId!=OwnerClientId || !DeveloperAdmin.Value)return;
             foreach(var actor in all)
             {
@@ -87,8 +106,9 @@ namespace SaltLine
         [Rpc(SendTo.Server)]
         void DeveloperOptionsRpc(byte flags,string model,RpcParams rpc=default)
         {
+            ExpireClassicAuthorization();
             if(rpc.Receive.SenderClientId!=OwnerClientId || !DeveloperAuthorized.Value || flags>15)return;
-            DeveloperFlags.Value=flags;
+            DeveloperFlags.Value=classicTrainingAllowed?flags:(byte)0;
             if(model==null || model.Length>96 || Encoding.UTF8.GetByteCount(model)>120)return;
             if(model.Length==0){DeveloperModel.Value=default;return;}
             if(!ValidDeveloperModel(model))return;
@@ -96,6 +116,7 @@ namespace SaltLine
         }
         void StepWithDeveloper(ref PlayerState body,PlayerInput input)
         {
+            ExpireClassicAuthorization();
             if(!DeveloperAuthorized.Value || (DeveloperFlags.Value&8)==0)
             {
                 Movement.Step(ref body,input,WorldFactory.Instance.Arena);

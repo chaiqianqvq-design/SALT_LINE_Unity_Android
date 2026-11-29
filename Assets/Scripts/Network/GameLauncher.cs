@@ -11,10 +11,13 @@ using UnityEngine.Rendering.Universal;
 
 namespace SaltLine
 {
+    [Serializable] public class ClassicRoleSnapshot { public int level; }
     [Serializable] public class RoomReply
     {
         public bool ok,relayAvailable,canAddBot,netStats,forceStats;
         public int level;
+        public bool classicTraining;
+        public ClassicRoleSnapshot[] classicRoster;
         public string session,notice;
         public RoomOverlay overlay;
         public string error,code,token,map,hostIp,phase,challenge,punchTicket;
@@ -555,6 +558,7 @@ namespace SaltLine
         {
             public string room,roomToken,session,code,ack,device;
             public bool menu,netStats,testBots;
+            public string[] classicMembers;
             public int applied;
         }
         public bool CanUseRoomAuthorization => !Practice && roomCode.Length>0 && roomToken.Length>0 && manager!=null && manager.IsListening;
@@ -628,8 +632,30 @@ namespace SaltLine
             string current=AuthorizationRoom;
             if(current.Length==0){done?.Invoke(null);return;}
             var body=new RoomAuthorizationRequest{room=roomCode,roomToken=roomToken,session=session,ack=ack,menu=menu,applied=applied,netStats=netStats,testBots=testBots,device=RoomAuthorizationDevice()};
+            var actors=new List<NetworkFpsActor>();
+            var tokens=new List<string>();
+            if(manager.IsHost)
+            {
+                foreach(var actor in NetworkFpsActor.All)
+                {
+                    if(!actor.IsSpawned||actor.IsBot)continue;
+                    string token=roomToken;
+                    if(!actor.IsLocalPlayer&&!RejoinState.TryGetToken(actor.OwnerClientId,out token))continue;
+                    actors.Add(actor);tokens.Add(token);
+                }
+                body.classicMembers=tokens.ToArray();
+            }
             StartCoroutine(Post("/v1/access/presence",body,reply=>{
-                if(AuthorizationRoom==current)done?.Invoke(reply);else done?.Invoke(null);
+                if(AuthorizationRoom!=current){done?.Invoke(null);return;}
+                if(manager.IsHost&&reply!=null&&reply.ok&&reply.classicRoster?.Length==actors.Count)
+                    for(int i=0;i<actors.Count;i++)
+                    {
+                        var actor=actors[i];
+                        if(actor==null||!actor.IsSpawned)continue;
+                        if(!actor.IsLocalPlayer&&(!RejoinState.TryGetToken(actor.OwnerClientId,out string token)||token!=tokens[i]))continue;
+                        actor.RefreshClassicAuthorization(reply.classicRoster[i]?.level??0,reply.classicTraining);
+                    }
+                done?.Invoke(reply);
             }));
         }
         public bool SpawnAuthorizedTestBot(string name,int difficulty)

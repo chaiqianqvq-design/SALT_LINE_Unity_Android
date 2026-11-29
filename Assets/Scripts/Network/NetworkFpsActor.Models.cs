@@ -35,6 +35,7 @@ namespace SaltLine
         [Rpc(SendTo.Server)]
         void ModelBeginRpc(int size,RpcParams rpc=default)
         {
+            ExpireClassicAuthorization();
             if(rpc.Receive.SenderClientId!=OwnerClientId || !DeveloperAuthorized.Value ||
                 size<20 || size>RuntimeModels.MaxBytes || Time.unscaledTime<nextModelUpload)return;
             if(receivingModel!=null && Time.unscaledTime<modelDeadline)return;
@@ -43,6 +44,7 @@ namespace SaltLine
         [Rpc(SendTo.Server)]
         void ModelChunkRpc(int offset,byte[] chunk,RpcParams rpc=default)
         {
+            ExpireClassicAuthorization();
             if(rpc.Receive.SenderClientId!=OwnerClientId || !DeveloperAuthorized.Value || receivingModel==null ||
                 Time.unscaledTime>modelDeadline || chunk==null || chunk.Length==0 || chunk.Length>8192 ||
                 offset!=receivedBytes || offset>receivingModel.Length-chunk.Length)return;
