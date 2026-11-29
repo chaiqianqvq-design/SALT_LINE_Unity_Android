@@ -128,7 +128,7 @@ namespace SaltLine
         private static readonly string[] PressModes={"点击","长按","混合"};
         private static readonly string[] GyroModes={"关闭","开镜时","始终开启"};
         private static readonly string[] QualityPresets={"低","中","高","超高","极高","极致"};
-        public bool GameplayOverlay => DeveloperDiagnostics.Visible || busy || reconnecting || showPause || showSettings ||
+        public bool GameplayOverlay => RoomCommunications.Visible || DeveloperDiagnostics.Visible || busy || reconnecting || showPause || showSettings ||
             WaitingForMatch || (manager!=null && manager.IsListening && CanChooseRespawnPrimary(FindLocal()));
 
         static bool CanChooseRespawnPrimary(NetworkFpsActor local) =>
@@ -163,7 +163,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=13;
+            manager.NetworkConfig.ProtocolVersion=14;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");

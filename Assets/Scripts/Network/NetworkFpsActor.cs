@@ -46,7 +46,7 @@ namespace SaltLine
         private int lastKillTick=-10000, killChain;
         public NetworkVariable<FixedString64Bytes> Callsign = new NetworkVariable<FixedString64Bytes>(
             default,NetworkVariableReadPermission.Everyone,NetworkVariableWritePermission.Owner);
-        public string DisplayCallsign => Callsign.Value.IsEmpty?$"玩家 {OwnerClientId+1}":Callsign.Value.ToString();
+        public string DisplayCallsign => HasAdminName.Value?AdminName.Value.ToString():Callsign.Value.IsEmpty?$"玩家 {OwnerClientId+1}":Callsign.Value.ToString();
         private readonly ViewWeapon[] viewWeapons=new ViewWeapon[Weapons.Count];
         private int shownWeapon=-1, heldWeapon=-1;
         private Transform rightHand,leftHand,worldItem;
@@ -95,10 +95,11 @@ namespace SaltLine
             bodyPivot.SetParent(transform,false);
             string model=DeveloperModel.Value.IsEmpty?(IsCt?"Models/Loadout/ct-sas":"Models/Loadout/t-phoenix"):
                 DeveloperModel.Value.ToString();
-            var imported=Resources.Load<GameObject>(model);
+            var imported=RuntimeModels.IsId(model)?RuntimeModels.Prefab(model):Resources.Load<GameObject>(model);
+            RequestCustomModel(model);
             if(imported!=null)
             {
-                visual=Instantiate(imported,bodyPivot);
+                visual=Instantiate(imported,bodyPivot);visual.SetActive(true);
                 visual.name=IsCt?"SAS":"Phoenix";
                 visual.transform.localPosition=Vector3.zero;
                 visual.transform.localScale=Vector3.one*.88f;
@@ -943,8 +944,10 @@ namespace SaltLine
         {
             PlayerState p=State;
             if(!IsServer || p.hp==0)return;
+            amount=Mathf.RoundToInt(amount*attacker.DamagePercent.Value/100f);
+            if(amount<=0)return;
             p.hp=(byte)Mathf.Max(0,p.hp-amount);
-            DamageFeedbackRpc(attacker.Callsign.Value,attacker.OwnerClientId);
+            DamageFeedbackRpc(new FixedString64Bytes(attacker.DisplayCallsign),attacker.OwnerClientId);
             if(p.hp==0)
             {
                 p.deaths++;p.respawnAt=tick+Rulebook.TickRate*5;p.reloadUntil=0;
@@ -952,7 +955,7 @@ namespace SaltLine
                 killChain=0;
                 attacker.killChain=tick-attacker.lastKillTick<=Rulebook.TickRate*6?attacker.killChain+1:1;
                 attacker.lastKillTick=tick;
-                attacker.KillConfirmedRpc(Callsign.Value,OwnerClientId,headshot,attacker.killChain,a.weapon);
+                attacker.KillConfirmedRpc(new FixedString64Bytes(DisplayCallsign),OwnerClientId,headshot,attacker.killChain,a.weapon);
                 NetworkRound.Instance?.RecordKill(attacker);
             }
             State=p;
