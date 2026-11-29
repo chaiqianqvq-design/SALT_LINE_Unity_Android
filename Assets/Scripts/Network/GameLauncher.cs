@@ -553,21 +553,21 @@ namespace SaltLine
         }
         [Serializable] sealed class RoomAuthorizationRequest
         {
-            public string room,roomToken,session,code,ack;
+            public string room,roomToken,session,code,ack,device;
             public bool menu,netStats,testBots;
             public int applied;
         }
         public bool CanUseRoomAuthorization => !Practice && roomCode.Length>0 && roomToken.Length>0 && manager!=null && manager.IsListening;
         public string AuthorizationRoom => CanUseRoomAuthorization ? roomCode+"|"+roomToken : "";
-        static string AuthorizationFile()
+        static string AuthorizationFile(string name="saltline-room-authorization")
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             using(var unity=new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
             using(var activity=unity.GetStatic<AndroidJavaObject>("currentActivity"))
             using(var folder=activity.Call<AndroidJavaObject>("getNoBackupFilesDir"))
-                return System.IO.Path.Combine(folder.Call<string>("getAbsolutePath"),"saltline-room-authorization");
+                return System.IO.Path.Combine(folder.Call<string>("getAbsolutePath"),name);
 #else
-            return System.IO.Path.Combine(Application.persistentDataPath,"saltline-room-authorization");
+            return System.IO.Path.Combine(Application.persistentDataPath,name);
 #endif
         }
         public string LoadRoomAuthorization()
@@ -590,12 +590,35 @@ namespace SaltLine
                 return true;
             }catch{return false;}
         }
+        string authorizationDevice="";
+        string RoomAuthorizationDevice()
+        {
+            if(authorizationDevice.Length==32)return authorizationDevice;
+            try
+            {
+                string file=AuthorizationFile("saltline-authorization-device");
+                if(System.IO.File.Exists(file)&&new System.IO.FileInfo(file).Length<=64)
+                {
+                    string old=System.IO.File.ReadAllText(file).Trim();
+                    if(System.Text.RegularExpressions.Regex.IsMatch(old,@"\A[A-Za-z0-9_-]{32}\z"))return authorizationDevice=old;
+                }
+                byte[] bytes=new byte[24];
+                using(var rng=System.Security.Cryptography.RandomNumberGenerator.Create())rng.GetBytes(bytes);
+                string created=Convert.ToBase64String(bytes).Replace('+','-').Replace('/','_');
+                string temporary=file+".tmp";
+                System.IO.File.WriteAllText(temporary,created,Encoding.ASCII);
+                if(System.IO.File.Exists(file))System.IO.File.Replace(temporary,file,null);
+                else System.IO.File.Move(temporary,file);
+                return authorizationDevice=created;
+            }
+            catch{return "";}
+        }
         public void CheckRoomAuthorization(string session,string code,bool bot,Action<RoomReply> done)
         {
             string current=AuthorizationRoom;
             if(current.Length==0){done?.Invoke(null);return;}
             string action=bot?"test-bot":string.IsNullOrEmpty(code)?"status":"redeem";
-            var body=new RoomAuthorizationRequest{room=roomCode,roomToken=roomToken,session=session,code=code};
+            var body=new RoomAuthorizationRequest{room=roomCode,roomToken=roomToken,session=session,code=code,device=RoomAuthorizationDevice()};
             StartCoroutine(Post("/v1/access/"+action,body,reply=>{
                 if(AuthorizationRoom==current)done?.Invoke(reply);else done?.Invoke(null);
             }));
@@ -604,7 +627,7 @@ namespace SaltLine
         {
             string current=AuthorizationRoom;
             if(current.Length==0){done?.Invoke(null);return;}
-            var body=new RoomAuthorizationRequest{room=roomCode,roomToken=roomToken,session=session,ack=ack,menu=menu,applied=applied,netStats=netStats,testBots=testBots};
+            var body=new RoomAuthorizationRequest{room=roomCode,roomToken=roomToken,session=session,ack=ack,menu=menu,applied=applied,netStats=netStats,testBots=testBots,device=RoomAuthorizationDevice()};
             StartCoroutine(Post("/v1/access/presence",body,reply=>{
                 if(AuthorizationRoom==current)done?.Invoke(reply);else done?.Invoke(null);
             }));
@@ -802,6 +825,7 @@ namespace SaltLine
             if(manager==null)return;
             Matrix4x4 oldMatrix=GUI.matrix;
             GUISkin oldSkin=GUI.skin;
+            bool oldEnabled=GUI.enabled;
             int oldDepth=GUI.depth;
             GUI.depth=0;
             if(menuSkin==null)CreateMenuStyles(oldSkin);
@@ -813,8 +837,9 @@ namespace SaltLine
             var aimPoint=new Vector2((Screen.width*.5f-safe.xMin)/scale,(safe.yMax-Screen.height*.5f)/scale);
             var viewport=new Rect(-safe.xMin/scale,(safe.yMax-Screen.height)/scale,
                 Screen.width/scale,Screen.height/scale);
+            if(DeveloperDiagnostics.Visible)GUI.enabled=false;
             try {DrawInterface(safe.width/scale,safe.height/scale,aimPoint,viewport);}
-            finally {GUI.matrix=oldMatrix;GUI.skin=oldSkin;GUI.depth=oldDepth;}
+            finally {GUI.matrix=oldMatrix;GUI.skin=oldSkin;GUI.depth=oldDepth;GUI.enabled=oldEnabled;}
         }
 
         void DrawInterface(float w,float h,Vector2 aimPoint,Rect viewport)
