@@ -29,6 +29,7 @@ public static class SaltLineSetup
         SetupPipeline();
         SetupTextureImporters();
         BuildRuntimeMaterials();
+        SaltLineDetailedMaps.Prepare();
         ReimportModelsForUrp();
         GameObject player=AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPrefabPath);
         if(player==null)
@@ -287,7 +288,12 @@ public static class SaltLineSetup
             mat.SetFloat("_OcclusionStrength",1f);
             mat.SetFloat("_Parallax",style=="brick"?.014f:style=="sand"?.006f:.009f);
             mat.SetFloat("_Metallic",style=="steel"?.95f:0f);
-            float smoothness=style=="hazard"?.48f:style=="concrete"?.67f:style=="brick"?.75f:style=="sand"?.23f:1f;
+            float smoothness=style switch
+            {
+                "steel"=>.62f,"painted"=>.45f,"deck"=>.4f,"hazard"=>.4f,
+                "concrete"=>.24f,"brick"=>.18f,"limestone"=>.27f,"plaster"=>.22f,
+                "rust"=>.2f,"fabric"=>.12f,"sand"=>.15f,_=>.35f
+            };
             mat.SetFloat("_Smoothness",smoothness);
             mat.enableInstancing=true;
             EditorUtility.SetDirty(mat);
@@ -525,6 +531,7 @@ public static class SaltLineSetup
                 throw new InvalidOperationException("Could not activate Android. Check that Android Build Support is installed, then select Android in Build Profiles.");
         }
 
+        SaltLineDetailedMaps.Prepare();
         if(regenerateScene || !File.Exists(ScenePath))Generate();
         Directory.CreateDirectory("Build");
         EditorUserBuildSettings.buildAppBundle=false;

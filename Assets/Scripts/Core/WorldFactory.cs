@@ -57,6 +57,7 @@ namespace SaltLine
             Arena=Arenas.Load(index);Index=index;
             world=new GameObject("World_"+Arena.id+"_HighFidelity");
             world.transform.SetParent(transform,false);
+            InstallHighDetailMap(index);
             string ground=index==2?"sand":index==1?"concrete":"cobbles";
             float floorTiling=index==2?3.4f:2.25f;
             float groundY=index==2?-.32f:-.25f;
@@ -71,6 +72,7 @@ namespace SaltLine
                     AddTidalWindowWall(b);
                     continue;
                 }
+                if(detailedSolidIndices.Contains(i))continue;
                 if(index==1 && b.style=="turbine")
                 {
                     AddTidalPumpAssembly(b);
@@ -105,7 +107,7 @@ namespace SaltLine
                 ?new Color(.24f,.33f,.41f):new Color(.32f,.37f,.43f);
             RenderSettings.fogDensity=index==2?.0026f:index==1?.0035f:.0065f;
             AddBombSiteMarkings();
-            AddQualityDetails();
+            if(detailedSolidIndices.Count==0)AddQualityDetails();
             AddAmbientReflection();
             ApplyLighting(GameSettings.HighQuality);
         }
