@@ -64,7 +64,7 @@ namespace SaltLine
             if(Demolition)
             {
                 foreach(var actor in NetworkFpsActor.All)
-                    if(actor.IsSpawned){var clean=actor.State;clean.kills=0;clean.deaths=0;actor.State=clean;}
+                    if(actor.IsSpawned)actor.ResetMatchScore();
                 BombRound.Value=0;BeginBombRound();AnnounceRoundRpc(true);return;
             }
             AnnounceRoundRpc(true);

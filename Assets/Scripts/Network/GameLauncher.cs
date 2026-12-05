@@ -1014,8 +1014,8 @@ namespace SaltLine
                     DrawBombMarkers(round,local,w,h);
                     if(round.CanInteract(local))
                     {
-                        string action=round.BombStage.Value==1?"长按拆除 / F":"长按安装 / F";
-                        if(GUI.RepeatButton(new Rect(w*.5f-105,h*.66f,210,52),action)||Input.GetKey(KeyCode.F))local.HoldBombInteraction();
+                        string objectiveAction=round.BombStage.Value==1?"长按拆除 / F":"长按安装 / F";
+                        if(GUI.RepeatButton(new Rect(w*.5f-105,h*.66f,210,52),objectiveAction)||Input.GetKey(KeyCode.F))local.HoldBombInteraction();
                         float progress=round.Interactor.Value==local.NetworkObjectId?
                             round.InteractionTicks.Value/(float)((round.BombStage.Value==1?7:3)*Rulebook.TickRate):0f;
                         Fill(new Rect(w*.5f-105,h*.66f+56,210*progress,5),Accent);

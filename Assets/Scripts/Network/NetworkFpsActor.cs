@@ -18,6 +18,11 @@ namespace SaltLine
         private readonly List<Sample> remoteSamples = new List<Sample>(16);
         private readonly List<Sample> hitHistory = new List<Sample>(12);
         public PlayerState State { get; private set; }
+        internal void ResetMatchScore()
+        {
+            if(!IsServer)return;
+            var clean=State;clean.kills=0;clean.deaths=0;State=clean;
+        }
         private PlayerState predicted;
         private PlayerInput lastInput;
         private int nextSequence, lastAcceptedSequence, lastAppliedSequence;
