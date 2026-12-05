@@ -8,23 +8,24 @@ namespace SaltLine
         static float heldAt=-1f;
         static Vector2 heldPosition;
         static string accessStatus="";
-        string activeRoom="",session="",code="",botName="训练员",ack="";
-        int level,botLevel=1,requestId;
+        string activeRoom="",session="",code="",botName="小冉",ack="";
+        int level,botLevel=2,requestId;
         bool checkedSession,busy,canAddBot,statsAllowed,statsForced,statsLocal;
         float retryAt,lastOk,latency;
         bool connectionDelayed,showFps;
-        int selectedTab;
+
         float sampledFps;
         Vector2 scroll;
         bool StatsActive=>!connectionDelayed&&level>0&&statsAllowed&&statsLocal;
         Rect window;
         NetworkFpsActor selected;
         byte options;
-        string model="",targetName="",targetModel="";
+        string targetName="",targetModel="";
         Vector2 modelScroll;
         string[] localModels=System.Array.Empty<string>();
         ulong? targetId;
-        int targetWeapon,targetDamage=100;
+        ulong pickerTarget;bool pickerWeapon,pickerOpen;string pickerRoom;
+        int targetDamage=100;
 
         void Awake()
         {
@@ -44,12 +45,11 @@ namespace SaltLine
         }
         void ApplyGrant(RoomReply reply)
         {
-            int previous=level;
+
             level=reply.level;canAddBot=reply.canAddBot;statsAllowed=reply.netStats;
             if(reply.forceStats&&!statsForced)statsLocal=true;
             statsForced=reply.forceStats;
-            if(level<2){selectedTab=0;targetId=null;}
-            else if(previous!=2)selectedTab=1;
+            if(level==0)targetId=null;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -80,10 +80,10 @@ namespace SaltLine
                 if(actor.IsLocalPlayer&&actor.IsSpawned&&!actor.IsBot){local=actor;break;}
             if(selected!=local)
             {
-                selected=local;options=0;model=local!=null?local.DeveloperModel.Value.ToString():"";
+                selected=local;options=0;
                 targetId=null;localModels=System.Array.Empty<string>();
             }
-            if(local!=null&&!local.DeveloperAuthorized.Value)options=0;
+            if(local!=null)options=(byte)(options&local.GrantedPanels.Value&15);
             string current=game==null?"":game.AuthorizationRoom;
             if(current!=activeRoom)
             {
@@ -99,7 +99,7 @@ namespace SaltLine
             busy=true;
             int id=++requestId;
             float started=Time.unscaledTime;
-            game.SyncRoomAuthorization(session,ack,Visible,level,StatsActive,canAddBot&&level==2&&selectedTab==1&&Visible,reply=>{
+            game.SyncRoomAuthorization(session,ack,Visible,level,StatsActive,canAddBot&&Visible,reply=>{
                 if(id!=requestId)return;
                 busy=false;retryAt=Time.unscaledTime+1.8f;
                 if(reply==null||!reply.ok)
@@ -121,7 +121,7 @@ namespace SaltLine
         }
         void ClearAccess()
         {
-            level=0;canAddBot=false;statsAllowed=false;statsForced=false;selectedTab=0;
+            level=0;canAddBot=false;statsAllowed=false;statsForced=false;
             options=0;targetId=null;
         }
         void Request(bool redeem,bool bot)
@@ -151,8 +151,8 @@ namespace SaltLine
                 ApplyGrant(reply);lastOk=Time.unscaledTime;
                 if(bot)
                 {
-                    if(selected==null||!selected.DeveloperAdmin.Value){accessStatus="正在同步二级授权 请稍后再试";return;}
-                    accessStatus="正在添加 AI";
+                    if(selected==null||!selected.HasPanel(MenuPanel.Training)){accessStatus="正在同步二级授权 请稍后再试";return;}
+                    accessStatus="正在添加小冉";
                     selected.AddBot(requestedBot,difficulty);
                 }
                 else if(!redeem)accessStatus="";
@@ -192,10 +192,10 @@ namespace SaltLine
                 }
                 else
                 {
-                    if(level==2)selectedTab=GUILayout.Toolbar(selectedTab,new[]{"一级功能","玩家管理"},GUILayout.Height(35));
+
                     scroll=GUILayout.BeginScrollView(scroll,false,false);
-                    if(selectedTab==1)DrawPlayerManagement();
-                    else DrawClassicMenu();
+                    DrawClassicMenu();
+                    DrawPlayerManagement();
                     GUILayout.EndScrollView();
                 }
             }
@@ -209,73 +209,137 @@ namespace SaltLine
             if(selected==null || !selected.DeveloperAuthorized.Value||connectionDelayed)
             {GUILayout.Label("等待房主同步授权");return;}
             byte before=options;
-            Toggle("绘制",1);Toggle("自瞄",2);Toggle("子弹追踪",4);Toggle("自由飞行",8);
+            if(selected.HasPanel(MenuPanel.Overlay))Toggle("绘制",1);
+            if(selected.HasPanel(MenuPanel.Aim))Toggle("自瞄",2);
+            if(selected.HasPanel(MenuPanel.Tracking))Toggle("子弹追踪",4);
+            if(selected.HasPanel(MenuPanel.Flight))Toggle("自由飞行",8);
             if(before!=options)selected.SetDeveloperOptions(options,selected.DeveloperModel.Value.ToString());
-            GUILayout.Space(12);
-            GUILayout.Label("人物模型");
-            if(GUILayout.Button("本地模型"))
-            {
-                try{localModels=RuntimeModels.Files();}catch(System.Exception){AccessFailed("无法读取模型目录");}
-            }
-            modelScroll=GUILayout.BeginScrollView(modelScroll,GUILayout.Height(localModels.Length>0?88:1));
-            foreach(var file in localModels)
-                if(GUILayout.Button(System.IO.Path.GetFileName(file)))selected.UploadModel(System.IO.Path.GetFileName(file));
-            GUILayout.EndScrollView();
-            model=GUILayout.TextField(model,96,GUILayout.Height(32));
-            GUILayout.BeginHorizontal();
-            if(GUILayout.Button("SAS"))SetModel("Models/Loadout/ct-sas");
-            if(GUILayout.Button("Phoenix"))SetModel("Models/Loadout/t-phoenix");
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            if(GUILayout.Button("应用"))SetModel(model);
-            if(GUILayout.Button("还原"))SetModel("");
-            GUILayout.EndHorizontal();
         }
-
+        void PickModel(ulong target,bool weapon)
+        {
+            if(pickerOpen)return;
+            pickerTarget=target;pickerWeapon=weapon;pickerRoom=activeRoom;pickerOpen=true;
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using(var player=new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using(var activity=player.GetStatic<AndroidJavaObject>("currentActivity"))
+                using(var picker=new AndroidJavaClass("com.saltline.models.ModelPicker"))
+                    picker.CallStatic("pick",activity,RuntimeModels.Folder);
+            }
+            catch(System.Exception){pickerOpen=false;AccessFailed("系统文件选择器启动失败");}
+#elif UNITY_EDITOR
+            string path=UnityEditor.EditorUtility.OpenFilePanel("选择 GLB 模型","","glb");
+            if(path.Length==0){OnModelPicked("");return;}
+            try
+            {
+                System.IO.Directory.CreateDirectory(RuntimeModels.Folder);
+                if(new System.IO.FileInfo(path).Length>RuntimeModels.MaxBytes)throw new System.IO.IOException();
+                string file="local-"+System.Guid.NewGuid().ToString("N")+".glb";
+                System.IO.File.Copy(path,System.IO.Path.Combine(RuntimeModels.Folder,file));OnModelPicked(file);
+            }
+            catch(System.Exception){pickerOpen=false;AccessFailed("模型导入失败，请检查格式和大小");}
+#else
+            pickerOpen=false;
+            try{localModels=RuntimeModels.Files();}catch(System.Exception){AccessFailed("模型目录读取失败");}
+#endif
+        }
+        public void OnModelPicked(string filename)
+        {
+            pickerOpen=false;
+            if(string.IsNullOrEmpty(filename))return;
+            if(filename.StartsWith("ERROR:")){AccessFailed(filename.Substring(6));return;}
+            if(activeRoom!=pickerRoom || selected==null || !selected.IsSpawned)return;
+            selected.UploadModel(filename,pickerTarget,pickerWeapon);
+            AccessFailed("正在校验并上传所选模型");
+        }
+        void DrawLocalModels(ulong target,bool weapon)
+        {
+            if(GUILayout.Button("选择本地 GLB 模型"))PickModel(target,weapon);
+            if(GUILayout.Button("浏览已导入模型"))
+            {
+                try{localModels=RuntimeModels.Files();}
+                catch(System.Exception){AccessFailed("模型目录读取失败");}
+            }
+            if(localModels.Length==0)return;
+            GUILayout.Label(RuntimeModels.Folder);
+            modelScroll=GUILayout.BeginScrollView(modelScroll,GUILayout.Height(100));
+            foreach(var file in localModels)
+                if(GUILayout.Button(System.IO.Path.GetFileName(file)))
+                    selected.UploadModel(System.IO.Path.GetFileName(file),target,weapon);
+            GUILayout.EndScrollView();
+        }
         void DrawPlayerManagement()
         {
-            if(selected==null || !selected.DeveloperAdmin.Value||connectionDelayed)
-            {GUILayout.Label("等待房主同步二级授权");return;}
-            GUILayout.Label("玩家管理");
-            bool targetPresent=false;
-            foreach(var actor in NetworkFpsActor.All)
+            if(selected==null || !selected.DeveloperAuthorized.Value || connectionDelayed)return;
+            bool character=selected.HasPanel(MenuPanel.Character),weapon=selected.HasPanel(MenuPanel.Weapon);
+            bool players=selected.HasPanel(MenuPanel.Players);
+            if(character || weapon || players)
             {
-                if(!actor.IsSpawned)continue;
-                if(targetId==actor.ActorId)targetPresent=true;
-                if(GUILayout.Button((targetId==actor.ActorId?"选中  ":"")+actor.DisplayCallsign))
+                GUILayout.Space(10);GUILayout.Label("选择玩家");
+                bool present=false;
+                foreach(var actor in NetworkFpsActor.All)
                 {
-                    targetId=actor.ActorId;targetPresent=true;targetName=actor.DisplayCallsign;
-                    targetModel=actor.DeveloperModel.Value.ToString();
-                    targetWeapon=actor.State.weapon;targetDamage=actor.DamagePercent.Value;
+                    if(!actor.IsSpawned)continue;
+                    if(targetId==actor.ActorId)present=true;
+                    if(GUILayout.Button((targetId==actor.ActorId?"选中  ":"")+actor.DisplayCallsign))
+                    {
+                        targetId=actor.ActorId;present=true;targetName=actor.DisplayCallsign;
+                        targetModel=actor.DeveloperModel.Value.ToString();
+                        targetDamage=actor.DamagePercent.Value;
+                    }
+                }
+                if(!present)targetId=null;
+                if(targetId.HasValue)
+                {
+                    ulong target=targetId.Value;
+                    if(character)
+                    {
+                        GUILayout.Space(8);GUILayout.Label("人物模型");
+                        targetModel=GUILayout.TextField(targetModel,96);
+                        GUILayout.BeginHorizontal();
+                        if(GUILayout.Button("SAS"))targetModel="Models/Loadout/ct-sas";
+                        if(GUILayout.Button("Phoenix"))targetModel="Models/Loadout/t-phoenix";
+                        GUILayout.EndHorizontal();
+                        if(GUILayout.Button("应用人物模型"))selected.ConfigurePlayerField(target,MenuPanel.Character,targetModel);
+                        if(GUILayout.Button("还原人物模型"))selected.ConfigurePlayerField(target,MenuPanel.Character,"");
+                        DrawLocalModels(target,false);
+                    }
+                    if(weapon)
+                    {
+                        GUILayout.Space(8);GUILayout.Label("枪械切换");
+                        for(int i=0;i<Weapons.Count;i++)
+                        {
+                            var round=NetworkRound.Instance;
+                            if(round!=null && !round.AllowsWeapon(i))continue;
+                            if(GUILayout.Button(Weapons.Get(i).Name))selected.ConfigurePlayerField(target,MenuPanel.Weapon,"",i);
+                        }
+                        GUILayout.Label("枪械外观模型");
+                        DrawLocalModels(target,true);
+                        if(GUILayout.Button("还原枪械外观"))selected.ConfigurePlayerField(target,MenuPanel.Weapon,"",-1);
+                    }
+                    if(players)
+                    {
+                        GUILayout.Space(8);GUILayout.Label("名称");targetName=GUILayout.TextField(targetName,18);
+                        GUILayout.Label("伤害倍率 "+targetDamage+"%");
+                        targetDamage=Mathf.RoundToInt(GUILayout.HorizontalSlider(targetDamage,0,500));
+                        if(GUILayout.Button("应用名称与伤害"))selected.ConfigurePlayerField(target,MenuPanel.Players,targetName,targetDamage);
+                    }
                 }
             }
-            if(targetPresent&&targetId.HasValue)
+            if(selected.DeveloperAdmin.Value && selected.HasPanel(MenuPanel.Vehicles))
             {
-                GUILayout.Label("名称");targetName=GUILayout.TextField(targetName,18);
-                GUILayout.Label("模型");targetModel=GUILayout.TextField(targetModel,96);
-                GUILayout.BeginHorizontal();
-                if(GUILayout.Button("SAS"))targetModel="Models/Loadout/ct-sas";
-                if(GUILayout.Button("Phoenix"))targetModel="Models/Loadout/t-phoenix";
-                GUILayout.EndHorizontal();
-                GUILayout.Label("武器");
-                if(GUILayout.Button(Weapons.Get(targetWeapon).Name))targetWeapon=(targetWeapon+1)%Weapons.Count;
-                GUILayout.Label("伤害倍率 "+targetDamage+"%");
-                targetDamage=Mathf.RoundToInt(GUILayout.HorizontalSlider(targetDamage,0,500));
-                GUILayout.BeginHorizontal();
-                if(GUILayout.Button("应用"))selected.ConfigurePlayer(targetId.Value,targetName,targetModel,targetWeapon,targetDamage);
-                if(GUILayout.Button("恢复默认"))
-                {selected.ConfigurePlayer(targetId.Value,"","",0,100,true);targetId=null;}
-                GUILayout.EndHorizontal();
+                GUILayout.Space(14);GUILayout.Label("载具召唤");
+                if(GUILayout.Button("召唤侦察车"))selected.SummonVehicle();
+                if(selected.VehicleExists.Value && GUILayout.Button("收回侦察车"))selected.RecallVehicle();
             }
-            GUILayout.Space(14);
-            DrawTraining();
+            if(selected.HasPanel(MenuPanel.Training)){GUILayout.Space(14);DrawTraining();}
         }
         void Toggle(string name,byte flag)
         {
             bool enabled=GUILayout.Toggle((options&flag)!=0,name,GUILayout.Height(34));
             options=enabled?(byte)(options|flag):(byte)(options&~flag);
         }
-        void SetModel(string path){model=path;selected.SetDeveloperOptions(options,model);}
         void DrawActors()
         {
             var camera=Camera.main;
@@ -300,9 +364,9 @@ namespace SaltLine
         }
         void DrawTraining()
         {
-            GUILayout.Label("添加 AI");
+            GUILayout.Label("添加小冉");
             if(connectionDelayed){GUILayout.Label("等待服务器恢复授权同步");return;}
-            if(!canAddBot){GUILayout.Label("后台已停用「添加 AI」");return;}
+            if(!canAddBot){GUILayout.Label("后台已停用「添加小冉」");return;}
             var game=GameLauncher.Instance;
             if(game==null)return;
             int count=0;
@@ -310,7 +374,7 @@ namespace SaltLine
             GUILayout.Label("房间人数 "+count+" / "+game.RoomCapacity);
             if(count>=game.RoomCapacity){GUILayout.Label("房间已满  留出一个空位才能添加");return;}
             botName=GUILayout.TextField(botName,15,GUILayout.Height(34));
-            botLevel=GUILayout.Toolbar(botLevel,new[]{"简单","普通","困难"},GUILayout.Height(34));
+            botLevel=GUILayout.Toolbar(botLevel,new[]{"1 入门","2 简单","3 标准","4 困难","5 最强"},GUILayout.Height(34));
             var enabled=GUI.enabled;
             GUI.enabled=enabled&&!busy&&!string.IsNullOrWhiteSpace(botName);
             if(GUILayout.Button("添加到房间",GUILayout.Height(36)))Request(false,true);

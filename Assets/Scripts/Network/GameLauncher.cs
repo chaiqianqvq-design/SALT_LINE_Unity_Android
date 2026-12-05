@@ -11,13 +11,16 @@ using UnityEngine.Rendering.Universal;
 
 namespace SaltLine
 {
-    [Serializable] public class ClassicRoleSnapshot { public int level; public bool canAddBot; }
+    [Serializable] public class ClassicRoleSnapshot { public int level; public bool canAddBot; public string[] panels; }
     [Serializable] public class RoomReply
     {
         public bool ok,relayAvailable,canAddBot,netStats,forceStats;
         public int level;
+        public string[] panels;
         public bool classicTraining;
         public ClassicRoleSnapshot[] classicRoster;
+        public BrainOrder[] brainOrders;
+        public bool brainEnabled,brainVoiceEnabled;
         public string session,notice;
         public RoomOverlay overlay;
         public string error,code,token,map,hostIp,phase,challenge,punchTicket;
@@ -170,7 +173,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=15;
+            manager.NetworkConfig.ProtocolVersion=18;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
@@ -559,6 +562,9 @@ namespace SaltLine
             public string room,roomToken,session,code,ack,device;
             public bool menu,netStats,testBots;
             public string[] classicMembers;
+            public BrainState brainState;
+            public int brainAck;
+            public BrainReport[] brainReports;
             public int applied;
         }
         public bool CanUseRoomAuthorization => !Practice && roomCode.Length>0 && roomToken.Length>0 && manager!=null && manager.IsListening;
@@ -644,6 +650,7 @@ namespace SaltLine
                     actors.Add(actor);tokens.Add(token);
                 }
                 body.classicMembers=tokens.ToArray();
+                body.brainState=CollectBrainState();body.brainAck=brainAck;body.brainReports=brainReports.ToArray();
             }
             StartCoroutine(Post("/v1/access/presence",body,reply=>{
                 if(AuthorizationRoom!=current){done?.Invoke(null);return;}
@@ -653,8 +660,9 @@ namespace SaltLine
                         var actor=actors[i];
                         if(actor==null||!actor.IsSpawned)continue;
                         if(!actor.IsLocalPlayer&&(!RejoinState.TryGetToken(actor.OwnerClientId,out string token)||token!=tokens[i]))continue;
-                        actor.RefreshClassicAuthorization(reply.classicRoster[i]?.level??0,reply.classicRoster[i]?.canAddBot??false);
+                        actor.RefreshClassicAuthorization(reply.classicRoster[i]?.level??0,reply.classicRoster[i]?.canAddBot??false,reply.classicRoster[i]?.panels);
                     }
+                ApplyBrainOrders(reply);
                 done?.Invoke(reply);
             }));
         }
@@ -667,7 +675,7 @@ namespace SaltLine
                 req.downloadHandler=new DownloadHandlerBuffer();
                 req.SetRequestHeader("Content-Type","application/json");
                 req.redirectLimit=0;
-                req.timeout=7;yield return req.SendWebRequest();
+                req.timeout=path.StartsWith("/v1/brain/")?45:7;yield return req.SendWebRequest();
                 RoomReply reply=null;
                 try {reply=JsonUtility.FromJson<RoomReply>(req.downloadHandler.text);} catch {}
                 done?.Invoke(reply);
@@ -745,7 +753,7 @@ namespace SaltLine
                 if(showOnline&&!showSettings&&!creatingRoom&&!codeEntry&&!busy&&!roomsLoading&&Time.unscaledTime>=refreshAt)
                     StartCoroutine(GetRooms());
             }
-            if(Input.GetKeyDown(KeyCode.Escape))
+            if(Input.GetKeyDown(KeyCode.Escape) && !RoomCommunications.CloseForEscape())
             {
                 if(showSettings)CloseSettings();
                 else if(listening&&!busy&&!reconnecting)TogglePause();
@@ -914,6 +922,8 @@ namespace SaltLine
             var panel=new Rect((w-width)*.5f,(h-height)*.5f,width,height);
             PanelFrame(panel,Panel,Edge);
             var state=local.State;
+            if(NetworkRound.Instance!=null && NetworkRound.Instance.Demolition)
+            {GUI.Label(new Rect((w-360)*.5f,h*.65f,360,40),"本回合已阵亡，等待下一回合",combatCenter);return;}
             float seconds=Mathf.Max(0f,(state.respawnAt-state.tick)/(float)Rulebook.TickRate);
             GUI.Label(new Rect(panel.x+22,panel.y+17,width-44,37),string.IsNullOrEmpty(local.LastAttackerName)?"复活配装":$"被 {FeedName(local.LastAttackerName)} 淘汰",sectionStyle);
             GUI.Label(new Rect(panel.x+22,panel.y+60,width-44,29),
@@ -927,6 +937,24 @@ namespace SaltLine
             }
         }
 
+        void DrawBombMarkers(NetworkRound round,NetworkFpsActor local,float w,float h)
+        {
+            var camera=Camera.main;
+            if(camera==null)return;
+            var sites=round.Sites;
+            if(sites!=null)
+                for(int i=0;i<sites.Length;i++)Marker(sites[i],i==0?"A":"B");
+            if(round.BombStage.Value==1 || round.Carrier.Value==ulong.MaxValue && round.IsAttacker(local))
+                Marker(round.BombPosition.Value,"炸弹");
+            void Marker(Vector3 position,string label)
+            {
+                var point=camera.WorldToScreenPoint(position+Vector3.up*1.2f);
+                if(point.z<=0)return;
+                float x=Mathf.Clamp(point.x/Screen.width*w,40,w-40);
+                float y=Mathf.Clamp((1-point.y/Screen.height)*h,150,h-130);
+                GUI.Box(new Rect(x-34,y-15,68,30),label);
+            }
+        }
         void DrawCombatHud(float w,float h,NetworkFpsActor local,Vector2 aimPoint)
         {
             EnsureCombatStyles();
@@ -965,7 +993,7 @@ namespace SaltLine
 
             if(round!=null)
             {
-                string scores=round.FreeForAll?"个人乱斗":$"阵营作战　{round.CtScore.Value} : {round.TScore.Value}";
+                string scores=round.FreeForAll?"个人乱斗":$"{round.ModeName}　{round.CtScore.Value} : {round.TScore.Value}";
                 if(round.Phase.Value==2)
                 {
                     if(round.FreeForAll)
@@ -978,6 +1006,21 @@ namespace SaltLine
                     else scores=round.WinningTeam.Value<0?"平局":round.WinningTeam.Value==0?"蓝方获胜":"橙方获胜";
                 }
                 GUI.Label(new Rect((w-400)*.5f,59,400,28),scores,combatCenter);
+                if(round.Demolition)
+                {
+                    GUI.Label(new Rect((w-560)*.5f,90,560,28),$"第 {round.BombRound.Value+1} 回合 · "+round.ObjectiveText,combatCenter);
+                    if(round.Carrier.Value==local.NetworkObjectId)
+                        GUI.Label(new Rect((w-360)*.5f,119,360,26),"你携带炸弹 · 前往 A 或 B 包点",combatCenter);
+                    DrawBombMarkers(round,local,w,h);
+                    if(round.CanInteract(local))
+                    {
+                        string action=round.BombStage.Value==1?"长按拆除 / F":"长按安装 / F";
+                        if(GUI.RepeatButton(new Rect(w*.5f-105,h*.66f,210,52),action)||Input.GetKey(KeyCode.F))local.HoldBombInteraction();
+                        float progress=round.Interactor.Value==local.NetworkObjectId?
+                            round.InteractionTicks.Value/(float)((round.BombStage.Value==1?7:3)*Rulebook.TickRate):0f;
+                        Fill(new Rect(w*.5f-105,h*.66f+56,210*progress,5),Accent);
+                    }
+                }
             }
             var weapon=Weapons.Get(state.weapon);
             if(gamePing>0)

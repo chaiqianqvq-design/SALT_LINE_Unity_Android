@@ -163,6 +163,8 @@ namespace SaltLine
                 State=PlayerState.Spawn(sp,IsBot?BotPrimary():IsLocalPlayer?GameSettings.PrimaryWeapon:RejoinState.PrimaryFor(OwnerClientId));
                 if(!IsBot && RejoinState.TryResume(OwnerClientId,out var previous)) State=previous;
                 var loadout=State;NetworkRound.Instance?.ApplyLoadout(ref loadout);State=loadout;
+                if(NetworkRound.Instance!=null && NetworkRound.Instance.Demolition && NetworkRound.Instance.Phase.Value==1)
+                {var waiting=State;waiting.hp=0;waiting.respawnAt=int.MaxValue;State=waiting;}
                 predicted=State;
                 if(IsLocalPlayer) {localYaw=State.yaw;localPitch=State.pitch;}
             }
@@ -216,6 +218,7 @@ namespace SaltLine
         {
             if(IsServer && !IsBot && (State.hp>0 || State.respawnAt>0))RejoinState.Save(OwnerClientId,State);
             Team.OnValueChanged-=TeamChanged;
+            DisposeVehicle();
             DisposeDeveloper();
             all.Remove(this);
             if(IsLocalPlayer)
@@ -229,6 +232,7 @@ namespace SaltLine
         {
             RestoreUpperPose();
             if(!IsSpawned || WorldFactory.Instance==null || WorldFactory.Instance.Arena==null) return;
+            UpdateVehiclePresentation();
             if(IsLocalPlayer)
             {
                 if(viewCam==null) return;
@@ -242,13 +246,13 @@ namespace SaltLine
                 }
                 wasAliveForInput=alive;
                 Vector2 look=MobileInput.GetLook();
-                bool aim=alive && MobileInput.Aiming && !Weapons.Get(current.weapon).Melee;
+                bool aim=alive && !IsDriving && MobileInput.Aiming && !Weapons.Get(current.weapon).Melee;
                 float baseFov=GameSettings.FieldOfView;
                 float visibleScale=Mathf.Tan(viewCam.fieldOfView*.5f*Mathf.Deg2Rad)/
                     Mathf.Tan(baseFov*.5f*Mathf.Deg2Rad);
                 float factor=Mathf.Lerp(1f,Mathf.Clamp(visibleScale/.78f,.35f,1f)*GameSettings.Scope,
                     Mathf.SmoothStep(0f,1f,sightBlend));
-                localYaw=Mathf.Repeat(localYaw+look.x*factor+Mathf.PI,2*Mathf.PI)-Mathf.PI;
+                localYaw=IsDriving?current.yaw:Mathf.Repeat(localYaw+look.x*factor+Mathf.PI,2*Mathf.PI)-Mathf.PI;
                 localPitch=Mathf.Clamp(localPitch+look.y*factor,-1.49f,1.49f);
                 ApplyDeveloperAim(current,aim);
                 UpdateLocalPresentation(current,aim,look);
@@ -311,7 +315,7 @@ namespace SaltLine
             var active=viewWeapons[shownWeapon];
             ScopedView=spec.Kind==WeaponClass.Sniper && ads>.82f;
             IronSightView=false;
-            if(weaponCam.enabled==ScopedView)weaponCam.enabled=!ScopedView;
+            weaponCam.enabled=!ScopedView&&!IsDriving;
             hudBloom=Mathf.MoveTowards(hudBloom,0f,dt*BloomRecoveryPerSecond);
             float cone=SpreadAngle(spec,current,aiming,simulationSpeed,hudBloom);
             ReticleSpread=Mathf.Tan(cone*Mathf.Deg2Rad)/
@@ -389,12 +393,12 @@ namespace SaltLine
             weaponCam.nearClipPlane=Mathf.Lerp(hipNear,Mathf.Max(hipNear,rearDepth-.008f),rifleAim);
             IronSightView=active.HasIronSights && ads>.97f && wallWeight<.065f;
             bool alive=current.hp>0;
-            if(active.Model.activeSelf!=alive)active.Model.SetActive(alive);
+            if(active.Model.activeSelf!=(alive&&!IsDriving))active.Model.SetActive(alive&&!IsDriving);
         }
 
         void PlayMovementAudio(PlayerState state,Vector3 position,bool local)
         {
-            if(state.hp==0 || NetworkRound.Instance==null || NetworkRound.Instance.Phase.Value!=1)
+            if(IsDriving || state.hp==0 || NetworkRound.Instance==null || NetworkRound.Instance.Phase.Value!=1)
             {
                 hasAudioPosition=false;
                 return;
@@ -506,6 +510,7 @@ namespace SaltLine
             var spec=Weapons.Get(state.weapon);
             string stance=spec.Melee?"knife":spec.Kind==WeaponClass.Pistol?"pistol":"rifle";
             if(heldWeapon!=state.weapon)AttachWorldItem(spec,state.weapon);
+            if(worldItem!=null)worldItem.gameObject.SetActive(!IsDriving);
             if(state.hp==0)
             {
                 if(collapseStarted<0f)
@@ -530,6 +535,7 @@ namespace SaltLine
                 bodyPivot.SetLocalPositionAndRotation(Vector3.zero,Quaternion.identity);
             }
             if(characterAnimation==null)return;
+            if(IsDriving){speed=0f;movement=Vector3.zero;}
             string action=state.reloadUntil>state.tick&& !spec.Melee?"reload":
                 spec.Melee && Time.time<remoteShotUntil?"shoot":
                 !state.grounded?"jump":state.crouch?(speed>.6f?"crouchMove":"crouchIdle"):
@@ -551,15 +557,18 @@ namespace SaltLine
         {
             heldWeapon=id;
             if(worldItem!=null){worldItem.gameObject.SetActive(false);Destroy(worldItem.gameObject);}
+            if(rightHand==null)rightHand=bodyPivot;
             if(rightHand==null)return;
-            var prefab=Resources.Load<GameObject>("Models/Loadout/"+spec.Model);
+            var prefab=WeaponPrefab(spec);
             if(prefab==null)return;
             var holder=new GameObject("Held_"+spec.Model);
             worldItem=holder.transform;
             worldItem.SetParent(rightHand,false);
             worldItem.localRotation=Quaternion.identity;
+            if(rightHand==bodyPivot)worldItem.localPosition=new Vector3(.25f,1.05f,.28f);
             worldItem.localScale=Vector3.one*1.11f;
             var item=Instantiate(prefab,worldItem,false);
+            item.SetActive(true);FitCustomWeapon(item);
             foreach(var animation in item.GetComponentsInChildren<Animation>(true))
             {
                 animation.playAutomatically=false;
@@ -567,7 +576,7 @@ namespace SaltLine
                 animation.enabled=false;
             }
             if(spec.Melee)CenterItemOnGrip(item,worldItem,true);
-            else AlignWorldFirearm(item,spec);
+            else if(WeaponModel.Value.IsEmpty && rightHand!=bodyPivot)AlignWorldFirearm(item,spec);
             ConfigureBodyShadows(item,IsLocalPlayer);
             var motion=item.GetComponentInChildren<Animation>();
             if(motion!=null)motion.playAutomatically=false;
@@ -586,12 +595,13 @@ namespace SaltLine
 
         ViewWeapon CreateFirstPersonModel(WeaponSpec spec,Transform parent)
         {
-            var prefab=Resources.Load<GameObject>("Models/Loadout/"+spec.Model);
+            var prefab=WeaponPrefab(spec);
             if(prefab==null)return null;
             var holder=new GameObject("FirstPerson_"+spec.Model);
             holder.transform.SetParent(parent,false);
             holder.layer=ViewModelLayer;
             var model=Instantiate(prefab,holder.transform,false);
+            model.SetActive(true);
             if(!spec.Melee)
                 foreach(var animation in model.GetComponentsInChildren<Animation>(true))
                 {
@@ -607,6 +617,7 @@ namespace SaltLine
                 _=>.88f
             };
             model.transform.localScale=Vector3.one*modelScale;
+            FitCustomWeapon(model);
             // The supplied firearm GLBs normalize their barrel to -Z. The view camera looks along +Z.
             if(!spec.Melee)model.transform.localRotation=Quaternion.Euler(0f,180f,0f)*model.transform.localRotation;
             CenterItemOnGrip(model,holder.transform,spec.Melee);
@@ -652,7 +663,8 @@ namespace SaltLine
             var hipRotation=spec.Melee?Quaternion.identity:Quaternion.Euler(-4f,pistol?-6f:-12f,-5f);
             var aim=new Vector3(-bounds.center.x,-(bounds.max.y+.008f),depth+.06f);
             var aimRotation=Quaternion.identity;
-            bool hasIronSights=FindIronSights(spec.Model,out var rear,out var front) && renderers.Length>0;
+            Vector3 rear=Vector3.zero,front=Vector3.zero;
+            bool hasIronSights=WeaponModel.Value.IsEmpty && FindIronSights(spec.Model,out rear,out front) && renderers.Length>0;
             if(hasIronSights)
             {
                 // Anchors were sampled in glTF vertex space, BEFORE inverse-bind skinning.
@@ -717,7 +729,8 @@ namespace SaltLine
         void FixedUpdate()
         {
             if(!IsSpawned || WorldFactory.Instance==null || WorldFactory.Instance.Arena==null) return;
-            bool active=NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==1;
+            ValidateVehicle();
+            bool active=NetworkRound.Instance!=null && NetworkRound.Instance.Phase.Value==1 && !NetworkRound.Instance.BombIntermission;
             if(IsServer && active && IsBot && State.hp>0)serverInputs.Add(BuildBotInput());
             if(IsLocalPlayer && active && (IsServer?State:predicted).hp>0)
             {
@@ -749,7 +762,7 @@ namespace SaltLine
                 int tick=NetworkRound.Instance.Tick.Value;
                 if(State.hp==0)
                 {
-                    if(tick>=State.respawnAt) Respawn();
+                    if(!NetworkRound.Instance.Demolition && tick>=State.respawnAt) Respawn();
                 }
                 else
                 {
@@ -805,12 +818,13 @@ namespace SaltLine
                 return;
             }
             // Host acknowledges the last consumed command. Reapply only the unacknowledged commands.
-            if(snapshot.ack==0 && nextSequence>0 && viewReady && predicted.hp>0) return;
+            if(snapshot.ack==0 && nextSequence>0 && viewReady && predicted.hp>0 && snapshot.primary==predicted.primary && snapshot.weapon==predicted.weapon) return;
             pending.RemoveAll(p=>p.sequence<=snapshot.ack);
             shotScratch.Clear();
             foreach(var shot in unconfirmedShots)
                 if(shot.Key<=snapshot.ack)shotScratch.Add(shot.Key);
             foreach(int sequence in shotScratch)unconfirmedShots.Remove(sequence);
+            predictedVehicleSpeed=VehicleActor(RidingVehicle.Value)?.VehicleSpeed.Value??0f;
             PlayerState replay=snapshot;
             if(replay.hp>0)
                 foreach(var input in pending) StepWithDeveloper(ref replay,input);
@@ -818,6 +832,7 @@ namespace SaltLine
         }
         private void ProcessWeapon(PlayerInput input,int tick,float speed)
         {
+            if(IsDriving)return;
             PlayerState s=State;
             NetworkRound.Instance?.ApplyLoadout(ref s);
             var spec=Weapons.Get(s.weapon);
@@ -912,7 +927,7 @@ namespace SaltLine
                 float angle=SpreadAngle(gun,shooter,aim,speed,shotBloom);
                 uint seed=unchecked((uint)tick*0x9e3779b9u^(uint)ActorId*0x85ebca6bu^shooter.weapon);
                 dir=ApplySpread(dir,angle,seed);
-                shotBloom=Mathf.Clamp01(shotBloom+.36f);
+                shotBloom=Mathf.Clamp01(shotBloom+(IsBot?.36f*(1f-CurrentBrainTuning.recoil*.55f):.36f));
                 lastShotTick=tick;
             }
             if(DeveloperAuthorized.Value && (DeveloperFlags.Value&4)!=0 && !gun.Melee)
@@ -955,6 +970,7 @@ namespace SaltLine
             DamageFeedbackRpc(new FixedString64Bytes(attacker.DisplayCallsign),attacker.ActorId);
             if(p.hp==0)
             {
+                LastKillerId=attacker.ActorId.ToString();
                 p.deaths++;p.respawnAt=tick+Rulebook.TickRate*5;p.reloadUntil=0;
                 PlayerState a=attacker.State;a.kills++;attacker.State=a;
                 killChain=0;
@@ -987,7 +1003,7 @@ namespace SaltLine
             if(predictedShotWeapon!=state.weapon){predictedShotWeapon=state.weapon;nextPredictedShot=0;}
             bool fire=(input.flags&Rulebook.Trigger)!=0 ||
                 (spec.Automatic && (input.flags&Rulebook.Fire)!=0);
-            if(!fire || state.hp==0 || input.equip!=0 || (input.flags&Rulebook.Reload)!=0 ||
+            if(IsDriving || !fire || state.hp==0 || input.equip!=0 || (input.flags&Rulebook.Reload)!=0 ||
                 state.reloadUntil>estimatedTick || state.equipUntil>estimatedTick ||
                 state.nextAttack>estimatedTick || input.sequence<nextPredictedShot)return;
             int outstanding=0;
@@ -1083,6 +1099,12 @@ namespace SaltLine
         SpawnPoint SelectSpawn()
         {
             var points=WorldFactory.Instance.Arena.spawns;
+            var round=NetworkRound.Instance;
+            if(round!=null && round.Demolition)
+            {
+                int side=round.IsAttacker(this)?0:4;
+                return points[side+(int)(ActorId%4)];
+            }
             int start=(int)(ActorId%(ulong)points.Length),chosen=start;
             float best=-1f;
             for(int offset=0;offset<points.Length;offset++)
@@ -1115,21 +1137,22 @@ namespace SaltLine
         public void ResetForMatch()
         {
             if(!IsServer) return;
+            RidingVehicle.Value=NoVehicle;ClearVehicle(false);
             SpawnPoint sp=SelectSpawn();
             var initial=PlayerState.Spawn(sp,IsBot?BotPrimary():State.primary);
             NetworkRound.Instance?.ApplyLoadout(ref initial);State=initial;serverInputs.Clear();lastInput=default;
             killChain=0;lastKillTick=-10000;
             lastAcceptedSequence=0;lastAppliedSequence=0;
             shotBloom=0f;
-            ResetInputSequenceRpc();
+            ResetInputSequenceRpc(State);
         }
         [Rpc(SendTo.ClientsAndHost)]
-        private void ResetInputSequenceRpc()
+        private void ResetInputSequenceRpc(PlayerState initial)
         {
             if(!IsLocalPlayer)return;
             pending.Clear();nextSequence=0;
             locallyPresentedShots.Clear();unconfirmedShots.Clear();nextPredictedShot=0;
-            predicted=State;
+            State=initial;predicted=initial;localYaw=initial.yaw;localPitch=initial.pitch;
             viewReady=false;
             HitMarkerUntil=0f;DamageFlashUntil=0f;LastAttackerName=null;
             lastSnapshotTick=0;

@@ -4,7 +4,7 @@ using UnityEngine;
 namespace SaltLine
 {
     // In-scene NetworkObject. Only the host increments time or declares a winner.
-    public class NetworkRound : NetworkBehaviour
+    public partial class NetworkRound : NetworkBehaviour
     {
         public static NetworkRound Instance { get; private set; }
         public NetworkVariable<int> ArenaIndex = new NetworkVariable<int>(0);
@@ -27,12 +27,13 @@ namespace SaltLine
             if(!AllowsWeapon(state.weapon))state.weapon=WeaponRule.Value==1?Weapons.FirstKnife:(byte)2;
         }
         public bool FreeForAll => Mode.Value==1;
-        public string ModeName => FreeForAll?"个人乱斗":"阵营作战";
+        public bool Demolition=>Mode.Value==2;
+        public string ModeName => Demolition?"爆破":FreeForAll?"个人乱斗":"阵营作战";
         public void SetHostMode(int mode)
         {
-            if(IsServer && Phase.Value==0)Mode.Value=Mathf.Clamp(mode,0,1);
+            if(IsServer && Phase.Value==0)Mode.Value=Mathf.Clamp(mode,0,2);
         }
-        public int SecondsLeft => Mathf.Max(0,DurationSeconds.Value-Tick.Value/Rulebook.TickRate);
+        public int SecondsLeft => Demolition?BombSecondsLeft:Mathf.Max(0,DurationSeconds.Value-Tick.Value/Rulebook.TickRate);
         void Awake() { Instance=this; }
         public override void OnNetworkSpawn()
         {
@@ -51,7 +52,7 @@ namespace SaltLine
             KillTarget.Value=Mathf.Clamp(kills,5,100);
             Phase.Value=0;Tick.Value=0;Winner.Value=-1;WinningTeam.Value=-1;
             WeaponRule.Value=Mathf.Clamp(weaponRule,0,2);
-            Mode.Value=Mathf.Clamp(mode,0,1);CtScore.Value=0;TScore.Value=0;
+            Mode.Value=Mathf.Clamp(mode,0,2);CtScore.Value=0;TScore.Value=0;
             WorldFactory.Instance?.Build(map);
         }
         public void StartMatch()
@@ -60,6 +61,12 @@ namespace SaltLine
             if(Phase.Value==1)return;
             Winner.Value=-1;WinningTeam.Value=-1;CtScore.Value=0;TScore.Value=0;
             Tick.Value=0;Phase.Value=1;
+            if(Demolition)
+            {
+                foreach(var actor in NetworkFpsActor.All)
+                    if(actor.IsSpawned){var clean=actor.State;clean.kills=0;clean.deaths=0;actor.State=clean;}
+                BombRound.Value=0;BeginBombRound();AnnounceRoundRpc(true);return;
+            }
             AnnounceRoundRpc(true);
             foreach(NetworkFpsActor actor in FindObjectsByType<NetworkFpsActor>(FindObjectsSortMode.None))
                 actor.ResetForMatch();
@@ -68,11 +75,12 @@ namespace SaltLine
         {
             if(!IsSpawned || !IsServer || Phase.Value!=1) return;
             Tick.Value++;
+            if(Demolition){StepBombRound();return;}
             if(Tick.Value>=DurationSeconds.Value*Rulebook.TickRate) Finish();
         }
         public void RecordKill(NetworkFpsActor actor)
         {
-            if(!IsServer || Phase.Value!=1)return;
+            if(!IsServer || Phase.Value!=1 || Demolition)return;
             int score=actor.State.kills;
             if(!FreeForAll)
             {

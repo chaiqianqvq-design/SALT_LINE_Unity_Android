@@ -8,8 +8,8 @@ issues=[];results={}
 def check(cond,msg):
     if not cond: issues.append(msg)
     return cond
-maps={k:json.loads((a/'Resources'/'Maps'/f'{k}.json').read_text()) for k in ('junction','tidal','dry-channel')}
-for key,expected,loc in [('junction',28,58),('tidal',41,64),('dry-channel',27,60)]:
+maps={k:json.loads((a/'Resources'/'Maps'/f'{k}.json').read_text()) for k in ('junction','tidal','dry-channel','relay-yard')}
+for key,expected,loc in [('junction',28,58),('tidal',41,64),('dry-channel',27,60),('relay-yard',24,64)]:
     m=maps[key]
     check(m['id']==key,f'{key} id')
     check(len(m['solids'])==expected,f'{key} solids')

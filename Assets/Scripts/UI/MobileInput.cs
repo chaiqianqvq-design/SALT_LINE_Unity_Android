@@ -123,8 +123,9 @@ namespace SaltLine
                 move=new Vector2(Input.GetAxisRaw("Horizontal"),Input.GetAxisRaw("Vertical"));
                 float s=GameSettings.Mouse*.0031f;
                 look+=new Vector2(Input.GetAxis("Mouse X")*s,-Input.GetAxis("Mouse Y")*s);
-                trigger|=Input.GetMouseButtonDown(0);
-                fire=Input.GetMouseButton(0);
+                bool overButton=RoomCommunications.ChatButtonContains(Input.mousePosition) || NetworkFpsActor.VehicleButtonContains(Input.mousePosition);
+                trigger|=Input.GetMouseButtonDown(0)&&!overButton;
+                fire=Input.GetMouseButton(0)&&!overButton;
                 aimHold=Input.GetMouseButton(1);
                 if(Input.GetKeyDown(KeyCode.Space)) jump=true;
                 crouch=Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.C);
@@ -137,6 +138,9 @@ namespace SaltLine
                 return;
             }
             var controls=Layout();
+            if(NetworkFpsActor.LocalDriving)
+                controls.Fire=controls.Aim=controls.Jump=controls.Crouch=controls.Reload=controls.Sprint=
+                    controls.Primary=controls.Sidearm=controls.Knife=Rect.zero;
             int crouchMode=GameSettings.CrouchMode;
             if(lastCrouchMode!=crouchMode)
             {
@@ -171,6 +175,7 @@ namespace SaltLine
                 }
                 if(touch.phase==TouchPhase.Began)
                 {
+                    if(RoomCommunications.ChatButtonContains(p) || NetworkFpsActor.VehicleButtonContains(p))continue;
                     if(InCircle(p,controls.Fire))
                     {
                         if(fireFinger<0){fireFinger=id;trigger=true;}
@@ -258,6 +263,7 @@ namespace SaltLine
             if(fire)flags|=Rulebook.Fire;
             if(trigger)flags|=Rulebook.Trigger;
             if(reload)flags|=Rulebook.Reload;
+            if(NetworkFpsActor.LocalDriving){flags=0;nextEquip=0;}
             var p=new PlayerInput {sequence=sequence,strafe=move.x,forward=move.y,yaw=yaw,pitch=pitch,flags=flags,equip=nextEquip};
             jump=false;reload=false;trigger=false;nextEquip=0;
             return p;
@@ -302,16 +308,19 @@ namespace SaltLine
             float alpha=Mathf.Clamp(PlayerPrefs.GetFloat("hudAlpha",.68f),.24f,1f);
             if(disc==null){disc=CircleMask(false);rim=CircleMask(true);CreateGlyphs();}
             Color previous=GUI.color;
-            DrawKey(controls.Fire,0,fire,alpha,true);
-            DrawKey(controls.Aim,1,Aiming,alpha);
-            DrawKey(controls.Jump,2,jump,alpha);
-            DrawKey(controls.Crouch,3,crouch,alpha);
-            DrawKey(controls.Reload,4,reload,alpha);
-            DrawKey(controls.Sprint,5,sprint,alpha);
+            if(!NetworkFpsActor.LocalDriving)
+            {
+                DrawKey(controls.Fire,0,fire,alpha,true);
+                DrawKey(controls.Aim,1,Aiming,alpha);
+                DrawKey(controls.Jump,2,jump,alpha);
+                DrawKey(controls.Crouch,3,crouch,alpha);
+                DrawKey(controls.Reload,4,reload,alpha);
+                DrawKey(controls.Sprint,5,sprint,alpha);
 
-            DrawWeapon(controls.Primary,6,selectedWeapon<3,alpha);
-            DrawWeapon(controls.Sidearm,7,selectedWeapon==Weapons.FirstPistol,alpha);
-            DrawWeapon(controls.Knife,8,selectedWeapon>=Weapons.FirstKnife,alpha);
+                DrawWeapon(controls.Primary,6,selectedWeapon<3,alpha);
+                DrawWeapon(controls.Sidearm,7,selectedWeapon==Weapons.FirstPistol,alpha);
+                DrawWeapon(controls.Knife,8,selectedWeapon>=Weapons.FirstKnife,alpha);
+            }
 
             Vector2 origin=moveFinger<0?controls.Stick:moveStart;
             float radius=controls.StickRadius;

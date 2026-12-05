@@ -23,21 +23,23 @@ namespace SaltLine
             message=message.Replace("\r"," ").Replace("\n"," ").Replace("<","").Replace(">","").Trim();
             if(message.Length==0 || message.Length>160)return;
             nextChat=Time.unscaledTime+.7f;
+            GameLauncher.Instance?.SubmitBrainText(this,message);
             ChatClientRpc(DisplayCallsign,message,team,new ClientRpcParams{Send=new ClientRpcSendParams{TargetClientIds=Recipients(team)}});
         }
         [ClientRpc]
         void ChatClientRpc(string name,string message,bool team,ClientRpcParams delivery=default)
             =>RoomCommunications.ReceiveText(name,message,team);
-        public void SendVoice(byte[] data,bool team)
+        public void SendVoice(byte[] data,bool team,bool listening)
         {
-            if(IsLocalPlayer && data!=null && data.Length==320)VoiceRpc(data,team);
+            if(IsLocalPlayer && data!=null && data.Length==320)VoiceRpc(data,team,listening);
         }
         [Rpc(SendTo.Server,Delivery=RpcDelivery.Unreliable)]
-        void VoiceRpc(byte[] data,bool team,RpcParams rpc=default)
+        void VoiceRpc(byte[] data,bool team,bool listening,RpcParams rpc=default)
         {
             if(rpc.Receive.SenderClientId!=OwnerClientId || data==null || data.Length!=320)return;
             if(Time.unscaledTime-voiceWindow>=1f){voiceWindow=Time.unscaledTime;voicePackets=0;}
             if(++voicePackets>55)return;
+            CaptureBrainVoice(data,listening);
             VoiceClientRpc(data,new ClientRpcParams{Send=new ClientRpcSendParams{TargetClientIds=Recipients(team)}});
         }
         [ClientRpc(Delivery=RpcDelivery.Unreliable)]
@@ -88,7 +90,7 @@ namespace SaltLine
             float y=Mathf.Sign(x)*Mathf.Log(1f+255f*Mathf.Abs(x))/Mathf.Log(256f);
             return (byte)Mathf.RoundToInt((y+1f)*127.5f);
         }
-        static float Decode(byte value)
+        public static float Decode(byte value)
         {
             float y=value/127.5f-1f;
             return Mathf.Sign(y)*(Mathf.Pow(256f,Mathf.Abs(y))-1f)/255f;

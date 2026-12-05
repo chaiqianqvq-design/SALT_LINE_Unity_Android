@@ -319,3 +319,55 @@ test('solo host starts, late guest joins, host bot roster consumes capacity',asy
  await post(path+'/heartbeat',{token:host.token,connected:[guest.token],bots:[]});
  assert.equal((await post(path+'/join',{protocol:8,name:'Third'})).status,200);
 });
+
+test('feature grants restrict panels per member, validate host roster and revoke live', async t => {
+ const server=createCoordinator({port:0,host:'127.0.0.1',basePath:'/gameapi',adminToken:'test-administrator'});
+ t.after(()=>server.close());await once(server,'listening');
+ const base='http://127.0.0.1:'+server.address().port+'/gameapi';
+ const post=async(path,body,admin=false)=>{
+  const response=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json',...(admin?{authorization:'Bearer test-administrator'}:{})},body:JSON.stringify(body)});
+  return {status:response.status,...await response.json()};
+ };
+ const host=await post('/v1/rooms',{map:'relay-yard',name:'Host',capacity:4,port:7777,protocol:9});
+ assert.equal(host.status,201);
+ const guest=await post('/v1/rooms/'+host.code+'/join',{name:'Guest',protocol:9});
+ assert.equal((await post('/v1/admin/rooms',{})).status,403);
+ const rooms=(await post('/v1/admin/rooms',{},true)).rooms;
+ const member=rooms[0].members.find(m=>m.name==='Guest');
+ assert.equal((await post('/v1/admin/grant',{room:host.code,member:member.id,panels:['character','weapon']},true)).status,200);
+ const presence={room:host.code,roomToken:guest.token,classicMembers:[host.token,guest.token]};
+ const reply=await post('/v1/access/presence',presence);
+ assert.deepEqual(reply.panels,['character','weapon']);assert.equal(reply.level,1);
+ assert.equal(reply.canAddBot,false);assert.equal(reply.classicRoster,undefined);
+ assert.equal((await post('/v1/access/test-bot',presence)).status,403);
+ const roster=await post('/v1/access/presence',{...presence,roomToken:host.token});
+ assert.deepEqual(roster.classicRoster.map(r=>r.panels),[[],['character','weapon']]);
+ assert.ok(!JSON.stringify(rooms).includes(guest.token));
+ assert.equal((await post('/v1/access/presence',{...presence,roomToken:'forged',panels:['players'],level:2})).status,403);
+ assert.equal((await post('/v1/admin/grant',{room:host.code,member:member.id,panels:['unknown']},true)).status,400);
+ await post('/v1/admin/grant',{room:host.code,member:member.id,panels:['vehicles']},true);
+ const vehicleGrant=await post('/v1/access/presence',presence);
+ assert.equal(vehicleGrant.level,2);assert.deepEqual(vehicleGrant.panels,['vehicles']);
+ assert.equal(vehicleGrant.canAddBot,false);
+ const vehicleRoster=await post('/v1/access/presence',{...presence,roomToken:host.token});
+ assert.equal(vehicleRoster.classicRoster[1].level,2);
+ assert.deepEqual(vehicleRoster.classicRoster[1].panels,['vehicles']);
+ const oldNotice=reply.notice;
+ await post('/v1/admin/grant',{room:host.code,member:member.id,panels:['training']},true);
+ const training=await post('/v1/access/test-bot',presence);
+ assert.equal(training.canAddBot,true);assert.notEqual(training.notice,oldNotice);
+ await post('/v1/admin/grant',{room:host.code,member:member.id,panels:[]},true);
+ const revoked=await post('/v1/access/presence',presence);
+ assert.equal(revoked.level,0);assert.deepEqual(revoked.panels,[]);
+ assert.equal((await post('/v1/access/test-bot',presence)).status,403);
+ const page=await fetch(base+'/admin');assert.equal(page.status,200);
+ assert.ok((await page.text()).includes('枪械与枪械模型切换'));
+});
+
+test('admin grant API stays closed when no backend token is configured',async t=>{
+ const server=createCoordinator({port:0,host:'127.0.0.1',adminToken:''});
+ t.after(()=>server.close());await once(server,'listening');
+ const response=await fetch('http://127.0.0.1:'+server.address().port+'/v1/admin/rooms',{
+  method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '},body:'{}'});
+ assert.equal(response.status,403);
+});

@@ -428,7 +428,7 @@ namespace SaltLine
             }
 
             GUI.Label(new Rect(x, y + 145, inner, 25), "地图", captionStyle);
-            float cardWidth = (inner - 16) / Arenas.Count;
+            float cardWidth = (inner - 8*(Arenas.Count-1)) / Arenas.Count;
             for (int i = 0; i < Arenas.Count; i++)
             {
                 var tile = new Rect(x + (cardWidth + 8) * i, y + 173, cardWidth, 139);
@@ -448,8 +448,12 @@ namespace SaltLine
             if(GUI.Button(new Rect(x+inner*.52f+128,y+373,42,32),"−",quietStyle))roomKillTarget=Mathf.Max(5,roomKillTarget-1);
             if(GUI.Button(new Rect(x+inner*.52f+174,y+373,42,32),"+",quietStyle))roomKillTarget=Mathf.Min(100,roomKillTarget+1);
             GUI.Label(new Rect(x,y+417,88,36),"模式",captionStyle);
-            if(GUI.Button(new Rect(x+92,y+417,(inner-100)*.5f,36),"阵营作战",roomMode==0?primaryStyle:quietStyle))roomMode=0;
-            if(GUI.Button(new Rect(x+100+(inner-100)*.5f,y+417,(inner-100)*.5f,36),"个人乱斗",roomMode==1?primaryStyle:quietStyle))roomMode=1;
+            for(int mode=0;mode<3;mode++)
+            {
+                float modeWidth=(inner-108)/3f;
+                if(GUI.Button(new Rect(x+92+mode*(modeWidth+4),y+417,modeWidth,36),new[]{"阵营作战","个人乱斗","爆破"}[mode],roomMode==mode?primaryStyle:quietStyle))
+                {roomMode=mode;if(mode==2){mapIndex=3;roomWeaponRule=0;}}
+            }
             if(GUI.Button(new Rect(x,y+459,inner,36),"玩法  "+new[]{"标准","刀战","狙击战"}[roomWeaponRule],quietStyle))roomWeaponRule=(roomWeaponRule+1)%3;
             if (GUI.Button(new Rect(x, rect.yMax - 69, inner, 49), "创建房间", primaryStyle))
             {
@@ -517,9 +521,9 @@ namespace SaltLine
             {
                 bool enabled=GUI.enabled;
                 GUI.enabled=enabled && manager.IsHost;
-                float half=(width-46)*.5f;
-                if(GUI.Button(new Rect(x,y+153,half,36),"阵营作战",!rules.FreeForAll?primaryStyle:quietStyle))rules.SetHostMode(0);
-                if(GUI.Button(new Rect(x+half+8,y+153,half,36),"个人乱斗",rules.FreeForAll?primaryStyle:quietStyle))rules.SetHostMode(1);
+                float third=(width-54)/3f;
+                for(int mode=0;mode<3;mode++)
+                    if(GUI.Button(new Rect(x+mode*(third+8),y+153,third,36),new[]{"阵营作战","个人乱斗","爆破"}[mode],rules.Mode.Value==mode?primaryStyle:quietStyle))rules.SetHostMode(mode);
                 if(GUI.Button(new Rect(x,y+195,width-38,36),"玩法  "+rules.RuleName,quietStyle))rules.SetHostWeaponRule((rules.WeaponRule.Value+1)%3);
                 GUI.enabled=enabled;
             }
@@ -532,7 +536,7 @@ namespace SaltLine
             }
             else GUI.Label(new Rect(x, y + 247, width - 38, 44), "等待房主开始", sectionStyle);
             if(rules!=null && rules.IsSpawned)
-                GUI.Label(new Rect(x,y+295,width-38,26),$"时长 {rules.DurationSeconds.Value/60} 分钟 · 击杀目标 {rules.KillTarget.Value}",captionStyle);
+                GUI.Label(new Rect(x,y+295,width-38,26),rules.Demolition?"爆破 · 先胜 7 回合 · 第 7 回合交换攻守":$"时长 {rules.DurationSeconds.Value/60} 分钟 · 击杀目标 {rules.KillTarget.Value}",captionStyle);
             if(status=="房间码已复制")
                 GUI.Label(new Rect(x,y+326,width-38,26),status,captionStyle);
         }

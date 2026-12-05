@@ -1,3 +1,5 @@
+import {BrainService} from './brain.mjs';
+import {accessRoute} from './access.mjs';
 /** SALT LINE room coordinator and optional UDP relay. The room host runs the game. */
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -8,7 +10,7 @@ import {createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual} from 'n
 const ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const GRACE=45_000, HOST_TTL=20_000, MAX_ROOMS=128;
 const capacityValid=n=>Number.isInteger(n)&&n>=2&&n<=8;
-const mapIds=new Set(['junction','tidal','dry-channel']);
+const mapIds=new Set(['junction','tidal','dry-channel','relay-yard']);
 const validMap=m=>mapIds.has(m);
 const protocolVersion=n=>Number.isInteger(n)&&n>0&&n<=65535?n:0;
 const code=()=>Array.from({length:5},()=>ABC[randomInt(ABC.length)]).join('');
@@ -36,7 +38,7 @@ function cleanup(rooms,ipActions,tickets)
     if(now-r.hostSeen>(r.phase==='preparing'?90_000:HOST_TTL))
     {
       for(const member of r.members.values())disablePunch(tickets,member);
-      rooms.delete(id);
+      r.closed=true;rooms.delete(id);
       continue;
     }
     for(const [memberId,m] of r.members)
@@ -55,11 +57,11 @@ function allow(ipActions,ip)
   ipActions.set(ip,b);
   if(b.tokens<1)return false;b.tokens--;return true;
 }
-function payload(req)
+function payload(req,limit=4096)
 {
   return new Promise((resolve,reject)=>{
     let buf='',size=0;
-    req.on('data',chunk=>{size+=chunk.length;if(size>4096){reject(new Error('payload too large'));req.destroy();return;}buf+=chunk;});
+    req.on('data',chunk=>{size+=chunk.length;if(size>limit){reject(new Error('payload too large'));req.destroy();return;}buf+=chunk;});
     req.on('end',()=>{try{resolve(JSON.parse(buf||'{}'));}catch{reject(new Error('invalid JSON'));}});
     req.on('error',reject);
   });
@@ -77,13 +79,17 @@ export function createCoordinator({
   basePath=process.env.SALTLINE_BASE_PATH||'',
   punchPort=process.env.SALTLINE_PUNCH_PORT ? Number(process.env.SALTLINE_PUNCH_PORT) : null,
   relayEnabled=process.env.SALTLINE_UDP_RELAY==='1',
-  easyTierEnabled=process.env.SALTLINE_EASYTIER==='1'
+  easyTierEnabled=process.env.SALTLINE_EASYTIER==='1',
+  adminToken=process.env.SALTLINE_ADMIN_TOKEN||'',
+  aiConfigPath=process.env.SALTLINE_AI_CONFIG,
+  aiFetch=fetch
 }={})
 {
   if(basePath!=='' && basePath!=='/gameapi')throw new Error('Invalid lobby base path');
   if(punchPort!==null && (!Number.isInteger(punchPort)||punchPort<0||punchPort>65535))
     throw new Error('Invalid UDP rendezvous port');
   const rooms=new Map(), ipActions=new Map(), tickets=new Map();
+  const brain=new BrainService({configPath:aiConfigPath,fetcher:aiFetch});
   const punch=punchPort===null ? null : startPunchServer(punchPort,tickets,relayEnabled);
   const server=createServer(async(req,res)=>{
     let url;
@@ -102,6 +108,11 @@ export function createCoordinator({
       }
       catch {}
       return routeError(res,503,'client configuration unavailable');
+    }
+    if(req.method==='GET'&&path==='/admin')
+    {
+      res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});
+      res.end(await readFile(new URL('./admin.html',import.meta.url),'utf8'));return;
     }
     if(req.method==='GET'&&path==='/healthz')
     {
@@ -143,8 +154,9 @@ export function createCoordinator({
     }
     if(req.method!=='POST')return routeError(res,404,'not found');
     let b;
-    try{b=await payload(req);}catch{return routeError(res,400,'invalid payload');}
+    try{b=await payload(req,path==='/v1/brain/voice'?300000:path==='/v1/access/presence'?65536:8192);}catch{return routeError(res,400,'invalid payload');}
     if(b===null || typeof b!=='object' || Array.isArray(b))return routeError(res,400,'invalid payload');
+    if(await accessRoute({path,body:b,req,res,rooms,adminToken,json,brain}))return;
     if(path==='/v1/rooms')
     {
       if(!capacityValid(b.capacity)||!validMap(b.map))return routeError(res,400,'capacity 2-8 and map required');
@@ -242,7 +254,7 @@ export function createCoordinator({
       if(m.id===r.hostId)
       {
         for(const member of r.members.values())disablePunch(tickets,member);
-        rooms.delete(r.code);
+        r.closed=true;rooms.delete(r.code);
       }
       else
       {
