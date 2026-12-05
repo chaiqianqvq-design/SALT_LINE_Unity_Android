@@ -17,18 +17,19 @@ namespace SaltLine
         readonly Queue<Vector3> botRoute=new Queue<Vector3>();
         float nextSense,nextPath,nextStrafe,strafe,reactAt,lastSeen,stuckTime,nextJump,botAimErrorYaw,botAimErrorPitch;
         bool hasDestination;int botSequence;
+        float nextAimDrift;
         public void AddBot(string name,int difficulty)
         {
-            if(IsLocalPlayer && DeveloperAdmin.Value)AddBotRpc(name,difficulty);
+            if(IsLocalPlayer && HasPanel(MenuPanel.Training))AddBotRpc(name,difficulty);
         }
         [Rpc(SendTo.Server)]
         void AddBotRpc(string name,int difficulty,RpcParams rpc=default)
         {
             if(rpc.Receive.SenderClientId!=OwnerClientId||IsBot)return;
             ExpireClassicAuthorization();
-            if(!DeveloperAdmin.Value||!canSpawnClassicBot){BotAddedRpc(false,"添加 AI 的授权未同步或已停用");return;}
+            if(!HasPanel(MenuPanel.Training)||!canSpawnClassicBot){BotAddedRpc(false,"添加小冉 的授权未同步或已停用");return;}
             bool added=SpawnBot((name??"").Trim(),difficulty);
-            BotAddedRpc(added,added?"AI 已加入房间":"房间已满或名称不符合格式");
+            BotAddedRpc(added,added?"小冉已加入房间":"房间已满或名称不符合格式");
         }
         [Rpc(SendTo.Owner)]
         void BotAddedRpc(bool added,string message)
@@ -37,7 +38,7 @@ namespace SaltLine
         }
         bool SpawnBot(string name,int difficulty)
         {
-            if(!IsServer || difficulty<0 || difficulty>2 || GameLauncher.Instance==null ||
+            if(!IsServer || difficulty<0 || difficulty>4 || GameLauncher.Instance==null ||
                 all.Count>=GameLauncher.Instance.RoomCapacity || name==null)return false;
             name=name.Trim();
             if(name.Length==0 || name.Length>18 || System.Text.Encoding.UTF8.GetByteCount(name)>60 ||
@@ -63,27 +64,41 @@ namespace SaltLine
         {
             var state=State;float now=Time.time,dt=1f/Rulebook.TickRate;
             int level=BotDifficulty.Value;
+            var tuning=CurrentBrainTuning;
             Vector3 eye=state.pos+Vector3.up*Rulebook.EyeHeight(state.crouch);
             if(now>=nextSense)
             {
                 nextSense=now+.12f;
-                NetworkFpsActor candidate=null;float best=70f;
+                NetworkFpsActor candidate=null;float best=float.PositiveInfinity;
                 foreach(var actor in all)
                 {
-                    if(actor==this || !actor.IsSpawned || actor.State.hp==0 || IsTeammate(actor))continue;
+                    if(actor==this || !actor.IsSpawned || actor.State.hp==0 || IsTeammate(actor) ||
+                        brainTask=="follow"&&actor.ActorId.ToString()==brainTarget)continue;
                     Vector3 point=actor.State.pos+Vector3.up*Rulebook.EyeHeight(actor.State.crouch);
                     Vector3 delta=point-eye;float distance=delta.magnitude;
-                    if(distance<best && Movement.WorldRay(WorldFactory.Instance.Arena,eye,delta.normalized,distance)>=distance-.05f)
-                    {candidate=actor;best=distance;}
+                    float score=distance-(brainTask=="focus"&&actor.ActorId.ToString()==brainTarget?1000f:0f);
+                    if(distance<70f && score<best && Movement.WorldRay(WorldFactory.Instance.Arena,eye,delta.normalized,distance)>=distance-.05f)
+                    {
+                        candidate=actor;best=score;
+                        if(brainTask=="focus"&&actor.ActorId.ToString()==brainTarget)
+                        {focusLastPosition=actor.State.pos;focusLastSeen=now;}
+                    }
                 }
                 if(candidate!=botTarget)
                 {
-                    botTarget=candidate;reactAt=now+(level==0?.65f:level==1?.35f:.18f);
-                    float error=level==0?3.5f:level==1?1.5f:.65f;
+                    botTarget=candidate;reactAt=now+tuning.reactionMs*.001f;
+                    float error=tuning.aimError;
                     botAimErrorYaw=UnityEngine.Random.Range(-error,error)*Mathf.Deg2Rad;
                     botAimErrorPitch=UnityEngine.Random.Range(-error,error)*Mathf.Deg2Rad;
                 }
                 if(candidate!=null){destination=candidate.State.pos;lastSeen=now;hasDestination=true;}
+            }
+            if(now>=nextAimDrift)
+            {
+                nextAimDrift=now+.45f;
+                float drift=tuning.aimError*Mathf.Deg2Rad;
+                botAimErrorYaw=UnityEngine.Random.Range(-drift,drift);
+                botAimErrorPitch=UnityEngine.Random.Range(-drift,drift);
             }
             var input=new PlayerInput {sequence=++botSequence,yaw=state.yaw,pitch=state.pitch};
             bool visible=botTarget!=null && botTarget.IsSpawned && botTarget.State.hp>0;
@@ -95,7 +110,7 @@ namespace SaltLine
                 Vector3 delta=aim-eye;float distance=delta.magnitude;
                 float desiredYaw=Mathf.Atan2(delta.x,delta.z)+botAimErrorYaw;
                 float desiredPitch=-Mathf.Atan2(delta.y,new Vector2(delta.x,delta.z).magnitude)+botAimErrorPitch;
-                float speed=(level==0?2.7f:level==1?4.3f:6f)*dt;
+                float speed=tuning.turnRate*dt;
                 input.yaw=WrapYaw(state.yaw+Mathf.Clamp(Mathf.DeltaAngle(state.yaw*Mathf.Rad2Deg,desiredYaw*Mathf.Rad2Deg)*Mathf.Deg2Rad,-speed,speed));
                 input.pitch=Mathf.Clamp(Mathf.MoveTowards(state.pitch,desiredPitch,speed),-1.49f,1.49f);
                 int desiredWeapon=state.weapon;
@@ -107,7 +122,7 @@ namespace SaltLine
                 if(desiredWeapon!=state.weapon)input.equip=(byte)(desiredWeapon+1);
                 if(!gun.Melee)input.flags|=Rulebook.Aim;
                 float errorAngle=Vector3.Angle(Movement.Forward(input.yaw,input.pitch),delta.normalized);
-                if(now>=reactAt && errorAngle<(gun.Melee?32f:level==0?4f:2.4f) && distance<gun.Range)
+                if(now>=reactAt && (gun.Melee || now%(tuning.burst+.22f+ActorId%3*.035f)<tuning.burst) && errorAngle<(gun.Melee?32f:level==0?4f:2.4f) && distance<gun.Range)
                     input.flags|=(byte)(Rulebook.Fire|Rulebook.Trigger);
                 if(now>=nextStrafe){nextStrafe=now+UnityEngine.Random.Range(.6f,1.6f);strafe=UnityEngine.Random.value<.5f?-1f:1f;}
                 if(gun.Melee || distance>42f)MoveBot(ref input,destination);
@@ -116,7 +131,7 @@ namespace SaltLine
                     if(now>=nextPath){destination=FindBotCover(eye,botTarget.State.pos);botRoute.Clear();nextPath=now+.9f;}
                     MoveBot(ref input,destination);
                 }
-                else {input.strafe=strafe*(level==0?.35f:.6f);if(level>0 && Mathf.Sin(now*.8f+ActorId%7)>.5f)input.flags|=Rulebook.Crouch;}
+                else {input.strafe=strafe*tuning.strafe;if(level>0 && Mathf.Sin(now*.8f+ActorId%7)>.5f)input.flags|=Rulebook.Crouch;}
             }
             else
             {
@@ -124,6 +139,15 @@ namespace SaltLine
                 {
                     var points=WorldFactory.Instance.Arena.spawns;var point=points[UnityEngine.Random.Range(0,points.Length)];
                     destination=new Vector3(point.x,point.y,point.z);hasDestination=true;lastSeen=now;botRoute.Clear();
+                }
+                var objective=NetworkRound.Instance;
+                if(objective!=null && objective.Demolition)
+                {
+                    if(objective.BombStage.Value==1)destination=objective.BombPosition.Value;
+                    else if(objective.IsAttacker(this) && objective.Carrier.Value==ulong.MaxValue)destination=objective.BombPosition.Value;
+                    else if(objective.Sites!=null && objective.Sites.Length>0)
+                        destination=objective.Sites[(int)(ActorId%(ulong)objective.Sites.Length)];
+                    if(objective.CanInteract(this)&&!HasBrainTask)return input;
                 }
                 MoveBot(ref input,destination);
                 if(input.forward!=0 || input.strafe!=0)
@@ -133,6 +157,20 @@ namespace SaltLine
                     input.pitch=Mathf.MoveTowards(state.pitch,0f,.05f);
                 }
                 if(state.weapon!=state.primary && NetworkRound.Instance.WeaponRule.Value!=1)input.equip=(byte)(state.primary+1);
+            }
+            if(BrainDestination(out var instructedGoal,out bool holding) &&
+                !(brainTask=="focus"&&visible&&botTarget.ActorId.ToString()==brainTarget))
+            {
+                input.forward=input.strafe=0f;
+                if(!holding)
+                {
+                    MoveBot(ref input,instructedGoal);
+                    if(!visible)
+                    {
+                        Vector3 look=BotWaypoint(instructedGoal)-state.pos;
+                        input.yaw=WrapYaw(state.yaw+Mathf.Clamp(Mathf.DeltaAngle(state.yaw*Mathf.Rad2Deg,Mathf.Atan2(look.x,look.z)*Mathf.Rad2Deg)*Mathf.Deg2Rad,-.12f,.12f));
+                    }
+                }
             }
             if(!gun.Melee && state.Ammo<gun.Magazine && state.Reserve>0 && (state.Ammo==0 || !visible && state.Ammo<gun.Magazine*.6f))input.flags|=Rulebook.Reload;
             if((state.pos-lastBotPosition).sqrMagnitude<.0005f && Mathf.Abs(input.forward)+Mathf.Abs(input.strafe)>.3f)stuckTime+=dt;else stuckTime=0f;
@@ -175,6 +213,8 @@ namespace SaltLine
     }
     static class BotNavigation
     {
+        static ArenaSpec cachedArena;
+        static bool[] walkable;
         public static bool Clear(ArenaSpec map,Vector3 p)
         {
             if(Mathf.Abs(p.x)>map.width*.5f-.6f || Mathf.Abs(p.z)>map.depth*.5f-.6f)return false;
@@ -187,6 +227,11 @@ namespace SaltLine
             int width=Mathf.CeilToInt(map.width),depth=Mathf.CeilToInt(map.depth);
             int Cell(Vector3 p)=>Mathf.Clamp(Mathf.FloorToInt(p.z+map.depth*.5f),0,depth-1)*width+Mathf.Clamp(Mathf.FloorToInt(p.x+map.width*.5f),0,width-1);
             Vector3 Point(int cell)=>new Vector3(cell%width+.5f-map.width*.5f,0,cell/width+.5f-map.depth*.5f);
+            if(cachedArena!=map)
+            {
+                cachedArena=map;walkable=new bool[width*depth];
+                for(int cell=0;cell<walkable.Length;cell++)walkable[cell]=Clear(map,Point(cell));
+            }
             int start=Cell(from),goal=Cell(to),best=start;float bestDistance=(Point(start)-to).sqrMagnitude;
             var parent=new int[width*depth];for(int i=0;i<parent.Length;i++)parent[i]=-1;
             var queue=new Queue<int>();queue.Enqueue(start);parent[start]=start;
@@ -197,7 +242,7 @@ namespace SaltLine
                 for(int direction=0;direction<4;direction++)
                 {
                     int next=direction==0?cell-1:direction==1?cell+1:direction==2?cell-width:cell+width;
-                    if(next<0 || next>=parent.Length || parent[next]>=0 || Mathf.Abs(next%width-cell%width)+Mathf.Abs(next/width-cell/width)!=1 || !Clear(map,Point(next)))continue;
+                    if(next<0 || next>=parent.Length || parent[next]>=0 || Mathf.Abs(next%width-cell%width)+Mathf.Abs(next/width-cell/width)!=1 || !walkable[next])continue;
                     parent[next]=cell;queue.Enqueue(next);
                 }
             }

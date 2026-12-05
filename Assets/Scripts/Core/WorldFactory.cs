@@ -20,6 +20,26 @@ namespace SaltLine
         GameObject detailReflections;
         int reflectionTier=-1;
         readonly Dictionary<string,Material> materials=new Dictionary<string,Material>();
+        void AddBombSiteMarkings()
+        {
+            if(Arena.bombSites==null)return;
+            for(int i=0;i<Arena.bombSites.Length;i++)
+            {
+                var site=Arena.bombSites[i];
+                for(int edge=0;edge<4;edge++)
+                {
+                    bool horizontal=edge<2;
+                    var offset=horizontal?new Vector3(0,.015f,edge==0?-2.8f:2.8f):new Vector3(edge==2?-2.8f:2.8f,.015f,0);
+                    Box("PlantZone_"+i,site+offset,horizontal?new Vector3(5.8f,.025f,.12f):new Vector3(.12f,.025f,5.8f),"painted",0f);
+                }
+                var sign=new GameObject(i==0?"Site A":"Site B");
+                sign.transform.SetParent(world.transform,false);sign.transform.position=site+Vector3.up*.04f;
+                sign.transform.rotation=Quaternion.Euler(90,0,0);
+                var text=sign.AddComponent<TextMesh>();text.text=i==0?"A":"B";
+                text.anchor=TextAnchor.MiddleCenter;text.alignment=TextAlignment.Center;
+                text.fontSize=80;text.characterSize=.14f;text.color=new Color(1f,.65f,.2f);
+            }
+        }
         void Awake() { Instance=this; }
         public void Build(int index)
         {
@@ -71,7 +91,7 @@ namespace SaltLine
             if(index==2)AddDryChannelSurfaces();
             else
             {
-                DecorativeProps(index);
+                if(index!=3)DecorativeProps(index);
                 AddDrainageAndRoadMarkings(index);
                 AddPracticalLighting();
             }
@@ -84,6 +104,7 @@ namespace SaltLine
             RenderSettings.fogColor=index==2?new Color(.54f,.48f,.40f):index==1
                 ?new Color(.24f,.33f,.41f):new Color(.32f,.37f,.43f);
             RenderSettings.fogDensity=index==2?.0026f:index==1?.0035f:.0065f;
+            AddBombSiteMarkings();
             AddQualityDetails();
             AddAmbientReflection();
             ApplyLighting(GameSettings.HighQuality);

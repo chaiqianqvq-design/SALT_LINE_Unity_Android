@@ -33,11 +33,12 @@ namespace SaltLine
         public float width, depth;
         public ArenaBlock[] solids, overhead;
         public SpawnPoint[] spawns;
+        public Vector3[] bombSites;
     }
     public static class Arenas
     {
-        static readonly string[] MapIds={"junction","tidal","dry-channel"};
-        static readonly string[] MapNames={"铸轨街区","潮汐泵厅","风蚀水渠"};
+        static readonly string[] MapIds={"junction","tidal","dry-channel","relay-yard"};
+        static readonly string[] MapNames={"铸轨街区","潮汐泵厅","风蚀水渠","双站货场"};
 
         public static int Count => MapIds.Length;
         public static string Id(int index) => MapIds[Mathf.Clamp(index,0,MapIds.Length-1)];

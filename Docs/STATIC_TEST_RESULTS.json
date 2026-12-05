@@ -17,13 +17,19 @@
       "spawns": 8,
       "width": 60,
       "depth": 54
+    },
+    "relay-yard": {
+      "solids": 24,
+      "spawns": 8,
+      "width": 64,
+      "depth": 64
     }
   },
   "models": {
     "total": 22,
     "animated": [
-      "operative.glb",
-      "street-operative.glb"
+      "street-operative.glb",
+      "operative.glb"
     ]
   },
   "weapons": {
@@ -59,7 +65,7 @@
     "sourceWebPCount": 36,
     "ultraOriginalCount": 15
   },
-  "cs_files": 31,
+  "cs_files": 37,
   "issueCount": 0,
   "issues": [],
   "status": "PASS"

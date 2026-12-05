@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SALT LINE 控制台</title>
+<style>
+body{margin:0;background:#171c22;color:#e6e8ea;font:16px system-ui}
+main{max-width:800px;margin:32px auto;padding:24px}h1{font-size:25px}h2{font-size:20px;margin-top:30px}
+input,select,button,textarea{font:inherit;padding:11px;color:inherit;background:#232c35;border:1px solid #566270;border-radius:5px}
+input[type=password],input[type=url],select,textarea{display:block;width:100%;box-sizing:border-box;margin:8px 0 14px}textarea{min-height:88px;resize:vertical}
+button{cursor:pointer;margin:0 8px 8px 0}button:disabled{opacity:.45;cursor:wait}fieldset{border:1px solid #566270;margin:20px 0;padding:16px}
+label{display:block;padding:7px 0}.status{min-height:24px;color:#e2bc70}.hint{font-size:14px;color:#aab6c3}.logs{padding-left:22px;line-height:1.6}.failed{color:#f29d92}.applied{color:#a5d2a6}
+.row{display:flex;gap:12px}.row>div{flex:1;min-width:0}@media(max-width:540px){.row{display:block}main{padding:14px;margin:12px auto}}
+</style>
+<main>
+<h1>SALT LINE 控制台</h1>
+<label for="token">后台访问令牌</label><input id="token" type="password" autocomplete="off">
+<button id="connect">连接后台</button><p id="connection" class="status" role="status"></p>
+<h2>小冉 API</h2>
+<label for="baseUrl">OpenAI 兼容 API 地址</label><input id="baseUrl" type="url" placeholder="https://你的服务地址/v1">
+<label for="apiKey">API 密钥</label><input id="apiKey" type="password" autocomplete="off" placeholder="填写此 API 的密钥">
+<label><input id="clearKey" type="checkbox"> 清除已保存的密钥</label>
+<button id="models">读取当前 API 模型</button>
+<div class="row"><div><label for="model">决策模型</label><select id="model"></select></div><div><label for="speechModel">语音识别模型</label><select id="speechModel"></select></div></div>
+<label><input id="enabled" type="checkbox"> 启用小冉 API 指令</label>
+<label><input id="voiceEnabled" type="checkbox"> 启用开麦听令</label>
+<button id="save">保存 API 设置</button><button id="test">测试已保存的决策模型</button>
+<p id="apiStatus" class="status" role="status"></p>
+<h2>房间与指令</h2>
+<button id="refresh">读取房间</button><select id="room" aria-label="房间"></select>
+<p id="online" class="hint"></p>
+<div class="row"><div><label for="team">指挥范围</label><select id="team"><option value="-1">所有队伍</option><option value="0">蓝方</option><option value="1">橙方</option></select></div><div><label for="bot">小冉</label><select id="bot"><option value="">范围内全部小冉</option></select></div></div>
+<textarea id="command" maxlength="500" aria-label="给小冉的指令" placeholder="小冉，盯着张三打。或输入 /qd 3"></textarea>
+<button id="send">下发指令</button><p id="commandStatus" class="status" role="status"></p>
+<ol id="logs" class="logs"></ol>
+<h2>功能面板下发</h2>
+<select id="member" aria-label="玩家"></select>
+<fieldset><legend>可见功能面板</legend><div id="panels"></div></fieldset>
+<button id="grant">应用到所选玩家</button><p id="status" class="status" role="status"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const names={character:'人物模型切换',weapon:'枪械与枪械模型切换',players:'玩家名称与伤害管理',training:'添加小冉',vehicles:'载具召唤（二级）',overlay:'绘制',aim:'自瞄',tracking:'子弹追踪',flight:'自由飞行'};
+let rooms=[],savedModel='',savedSpeech='',statusBusy=false;
+for(const [value,name] of Object.entries(names)){
+ const label=document.createElement('label'),input=document.createElement('input');
+ input.type='checkbox';input.value=value;label.append(input,document.createTextNode(' '+name));$('panels').append(label);
+}
+async function request(path,body){
+ const base=location.pathname.replace(/\/admin\/?$/,'');
+ const response=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+$('token').value},body:JSON.stringify(body)});
+ const reply=await response.json();if(!response.ok)throw Error(reply.error);return reply;
+}
+function options(select,items,current){
+ select.replaceChildren();
+ for(const item of items){const option=document.createElement('option');option.value=item.value;option.textContent=item.name;select.append(option);}
+ if(items.some(item=>item.value===current))select.value=current;
+}
+function connectionBody(){return {baseUrl:$('baseUrl').value,apiKey:$('apiKey').value,clearKey:$('clearKey').checked};}
+async function run(button,status,work){
+ button.disabled=true;status.textContent='处理中…';
+ try{await work();}catch(error){status.textContent=error.message;}finally{button.disabled=false;}
+}
+function showMembers(){
+ const room=rooms.find(r=>r.code===$('room').value);
+ options($('member'),(room?.members||[]).map(m=>({value:m.id,name:m.name})));showGrant();
+ $('logs').replaceChildren();$('online').textContent='等待对局状态';refreshStatus();
+}
+function showGrant(){
+ const member=rooms.find(r=>r.code===$('room').value)?.members.find(m=>m.id===$('member').value);
+ for(const input of $('panels').querySelectorAll('input'))input.checked=member?.panels.includes(input.value)||false;
+}
+async function refreshRooms(){
+ rooms=(await request('/v1/admin/rooms',{})).rooms;
+ options($('room'),rooms.map(r=>({value:r.code,name:r.code+' · '+r.map})),$('room').value);showMembers();
+}
+async function refreshStatus(){
+ if(statusBusy||!$('room').value||document.hidden)return;
+ statusBusy=true;const room=$('room').value;
+ try{
+  const status=await request('/v1/admin/ai/status',{room});if(room!==$('room').value)return;
+  $('online').textContent=status.online?'对局已连接，可下发指令':'等待对局状态同步';
+  const team=Number($('team').value);
+  options($('bot'),[{value:'',name:'范围内全部小冉'},...status.players.filter(p=>p.bot&&(team<0||p.team===team)).map(p=>({value:p.id,name:p.name+' #'+p.id}))],$('bot').value);
+  $('logs').replaceChildren();
+  const labels={processing:'理解中',dispatched:'已下发，等待执行',applied:'已执行',failed:'失败',recognized:'已识别',ignored:'已略过'};
+  for(const entry of status.log.slice(-8).reverse()){
+   const line=document.createElement('li');line.className=entry.status;
+   line.textContent=entry.text+' — '+(labels[entry.status]||entry.status)+(entry.detail?' · '+entry.detail:'');$('logs').append(line);
+  }
+ }catch(error){$('online').textContent=error.message;}finally{statusBusy=false;}
+}
+$('connect').onclick=()=>run($('connect'),$('connection'),async()=>{
+ const config=await request('/v1/admin/ai/config',{});
+ $('baseUrl').value=config.baseUrl;$('apiKey').value='';$('apiKey').placeholder=config.hasKey?'已保存，留空沿用当前 API 的密钥':'填写此 API 的密钥';
+ savedModel=config.model;savedSpeech=config.speechModel;
+ options($('model'),config.model?[{value:config.model,name:config.model+'（已保存）'}]:[{value:'',name:'先读取模型列表'}]);
+ options($('speechModel'),[{value:'',name:'未选择'},...(config.speechModel?[{value:config.speechModel,name:config.speechModel+'（已保存）'}]:[])]);
+ $('enabled').checked=config.enabled;$('voiceEnabled').checked=config.voiceEnabled;
+ await refreshRooms();$('connection').textContent=config.loadError||'后台已连接';
+});
+$('models').onclick=()=>run($('models'),$('apiStatus'),async()=>{
+ const reply=await request('/v1/admin/ai/models',connectionBody());
+ options($('model'),[{value:'',name:'请选择决策模型'},...reply.models.map(id=>({value:id,name:id}))],$('model').value||savedModel);
+ options($('speechModel'),[{value:'',name:'未选择'},...reply.models.map(id=>({value:id,name:id}))],$('speechModel').value||savedSpeech);
+ $('apiStatus').textContent='已从当前 API 读取 '+reply.models.length+' 个模型，选择后保存。';
+});
+$('save').onclick=()=>run($('save'),$('apiStatus'),async()=>{
+ const reply=await request('/v1/admin/ai/config',{...connectionBody(),save:true,model:$('model').value,speechModel:$('speechModel').value,enabled:$('enabled').checked,voiceEnabled:$('voiceEnabled').checked});
+ savedModel=reply.model;savedSpeech=reply.speechModel;$('apiKey').value='';$('clearKey').checked=false;
+ $('apiKey').placeholder=reply.hasKey?'已保存，留空沿用当前 API 的密钥':'填写此 API 的密钥';$('apiStatus').textContent='API 设置已保存';
+});
+$('test').onclick=()=>run($('test'),$('apiStatus'),async()=>{const reply=await request('/v1/admin/ai/test',{});$('apiStatus').textContent='模型调用成功 · '+reply.model;});
+$('refresh').onclick=()=>run($('refresh'),$('status'),async()=>{await refreshRooms();$('status').textContent=rooms.length?'已读取当前房间':'当前没有房间';});
+$('room').onchange=showMembers;$('member').onchange=showGrant;$('team').onchange=refreshStatus;
+$('send').onclick=()=>run($('send'),$('commandStatus'),async()=>{
+ const reply=await request('/v1/admin/ai/command',{room:$('room').value,text:$('command').value,team:Number($('team').value),botId:$('bot').value});
+ $('commandStatus').textContent='指令 #'+reply.id+' 已下发，等待执行';refreshStatus();
+});
+$('grant').onclick=()=>run($('grant'),$('status'),async()=>{
+ const panels=[...$('panels').querySelectorAll('input:checked')].map(i=>i.value);
+ await request('/v1/admin/grant',{room:$('room').value,member:$('member').value,panels});
+ const member=rooms.find(r=>r.code===$('room').value)?.members.find(m=>m.id===$('member').value);if(member)member.panels=panels;
+ $('status').textContent='已下发，等待房主同步。取消全部勾选可撤回权限。';
+});
+setInterval(refreshStatus,2000);
+</script>
+</html>

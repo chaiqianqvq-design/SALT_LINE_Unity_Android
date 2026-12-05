@@ -1,3 +1,5 @@
+当前开发分支的功能面板、模型选择和爆破玩法说明见 [Gameplay-And-Panels](Docs/Gameplay-And-Panels.md)。
+
 # SALT LINE / 盐线 — Unity 安卓画质升级工程 v0.2
 
 > 交付类型：**Unity LTS + URP + C# 可导入的高画质迁移源码（升级版原型）**。
@@ -37,7 +39,7 @@
 可用有许可证且安装了 Android 模块的 Unity 构建机执行：
 
 ```bash
-Unity -batchmode -nographics -quit -projectPath /path/to/SALT_LINE_Unity_Upgrade_v0.2 \
+Unity -batchmode -nographics -quit -buildTarget Android -projectPath /path/to/SALT_LINE_Unity_Android \
   -executeMethod SaltLineSetup.CiBuild -logFile /tmp/saltline-build.log
 ```
 
