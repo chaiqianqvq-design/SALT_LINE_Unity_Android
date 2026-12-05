@@ -173,7 +173,7 @@ namespace SaltLine
             SyncLighting();
             manager.NetworkConfig.ConnectionApproval=true;
             // Gameplay schema changed; reject old clients without changing the deployed lobby protocol.
-            manager.NetworkConfig.ProtocolVersion=18;
+            manager.NetworkConfig.ProtocolVersion=19;
             manager.ConnectionApprovalCallback=ApproveConnection;
             manager.OnClientDisconnectCallback+=ClientDisconnected;
             string previousName=PlayerPrefs.GetString("lobbyPlayerName","");
@@ -1036,23 +1036,33 @@ namespace SaltLine
             }
             var ammo=new Rect(left,ammoY,179f,panelHeight);
             DrawCombatPanel(ammo,team);
-            bool reloading=!weapon.Melee && state.reloadUntil>state.tick;
+            int remaining=Mathf.Max(0,state.nextAttack-state.tick);
+            bool reloading=state.reloadUntil>state.tick;
+            bool equipping=state.equipUntil>state.tick;
+            bool low=!weapon.Melee && state.Ammo<=Mathf.Max(1,weapon.Magazine/4);
+            Color meter=low?new Color(1f,.61f,.25f):team;
+            float fraction;
+            string action;
             if(weapon.Melee)
             {
-                GUI.Label(new Rect(ammo.x+11,ammo.y+2,155,29),weapon.Name,combatSmall);
-                GUI.Label(new Rect(ammo.x+11,ammo.y+28,155,24),"近战",captionStyle);
+                action=remaining==0?"就绪":remaining>weapon.FireTicks-weapon.ContactTicks?"起手":"收刀";
+                GUI.Label(new Rect(ammo.x+11,ammo.y+3,160,27),weapon.Name,combatSmall);
+                GUI.Label(new Rect(ammo.x+11,ammo.y+28,160,23),equipping?"拔刀":action,captionStyle);
+                fraction=1f-remaining/(float)weapon.FireTicks;
             }
             else
             {
                 GUI.Label(new Rect(ammo.x+10,ammo.y-1,73,36),state.Ammo.ToString("00"),combatNumber);
-                GUI.Label(new Rect(ammo.x+77,ammo.y+3,85,32),$"/  {state.Reserve}",combatSmall);
-                GUI.Label(new Rect(ammo.x+11,ammo.y+31,156,24),reloading?"换弹中":weapon.Name,captionStyle);
-                if(reloading)
-                {
-                    float progress=1f-(state.reloadUntil-state.tick)/(float)Mathf.Max(1,weapon.ReloadTicks);
-                    Fill(new Rect(ammo.x+9,ammo.yMax-4,(ammo.width-18)*Mathf.Clamp01(progress),2),team);
-                }
+                GUI.Label(new Rect(ammo.x+77,ammo.y+3,90,32),$"/  {state.Reserve}",combatSmall);
+                action=reloading?"换弹中":equipping?"举枪":state.Ammo==0?"弹匣已空":weapon.Name;
+                GUI.Label(new Rect(ammo.x+11,ammo.y+31,156,23),action,captionStyle);
+                fraction=reloading?1f-(state.reloadUntil-state.tick)/(float)weapon.ReloadTicks:
+                    state.Ammo/(float)weapon.Magazine;
             }
+            var track=new Rect(ammo.x+9,ammo.yMax-4,ammo.width-18,3);
+            Fill(track,Card);
+            track.width*=Mathf.Clamp01(fraction);
+            Fill(track,reloading?team:meter);
 
             float feedY=96f;
             foreach(var entry in CombatFeedback.Feed)
@@ -1094,8 +1104,9 @@ namespace SaltLine
             if(local.ScopedView || local.IronSightView)return;
             float cx=aimPoint.x,cy=aimPoint.y;
             float gap=Mathf.Clamp(local.ReticleSpread*h*.5f,4f,Mathf.Min(w,h)*.45f);
-            var color=new Color(.94f,.97f,.95f,.9f);
+            var color=new Color(.94f,.97f,.95f,.9f*(1f-.8f*local.SightProgress));
             Fill(new Rect(cx-1,cy-1,2,2),color);
+            if(weapon.Melee)return;
             Fill(new Rect(cx-gap-7,cy-1,7,2),color);
             Fill(new Rect(cx+gap,cy-1,7,2),color);
             Fill(new Rect(cx-1,cy-gap-7,2,7),color);

@@ -73,7 +73,7 @@ public static class SaltLineSetup
         var manager=managerGo.AddComponent<NetworkManager>();
         manager.NetworkConfig.NetworkTransport=transport;
         // The build and lobby share the gameplay message schema version.
-        manager.NetworkConfig.ProtocolVersion=18;
+        manager.NetworkConfig.ProtocolVersion=19;
         manager.NetworkConfig.PlayerPrefab=player;
         manager.NetworkConfig.TickRate=Rulebook.TickRate;
         manager.NetworkConfig.EnableSceneManagement=true;

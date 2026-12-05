@@ -63,11 +63,16 @@ namespace SaltLine
         public readonly WeaponClass Kind;
         public readonly int Magazine, Reserve, FireTicks, ReloadTicks, BodyDamage, HeadDamage;
         public readonly float Range, AimFov, Kick, Lift;
+        public readonly int AimTicks, ContactTicks;
+        public readonly float Mobility, Bloom, SweepDegrees;
+        public float CycleSeconds => FireTicks/(float)Rulebook.TickRate;
         public bool Melee => Kind==WeaponClass.Knife;
         public bool Automatic => Kind==WeaponClass.Rifle;
         public WeaponSpec(string name,string model,WeaponClass kind,int magazine,int reserve,
-            int fireTicks,int reloadTicks,int bodyDamage,int headDamage,float range,float aimFov,float kick,float lift)
+            int fireTicks,int reloadTicks,int bodyDamage,int headDamage,float range,float aimFov,float kick,float lift,
+            int aimTicks,float mobility,float bloom,int contactTicks=0,float sweepDegrees=0f)
         {
+            AimTicks=aimTicks; Mobility=mobility; Bloom=bloom; ContactTicks=contactTicks; SweepDegrees=sweepDegrees;
             Name=name; Model=model; Kind=kind;
             Magazine=magazine; Reserve=reserve; FireTicks=fireTicks; ReloadTicks=reloadTicks;
             BodyDamage=bodyDamage; HeadDamage=headDamage; Range=range; AimFov=aimFov; Kick=kick; Lift=lift;
@@ -79,13 +84,13 @@ namespace SaltLine
         // Gameplay tuning: values use SaltLine's HP and simulation ticks.
         static readonly WeaponSpec[] Catalog=
         {
-            new WeaponSpec("AK-47","ak47-vulcan",WeaponClass.Rifle,30,90,3,74,36,100,78f,61f,.069f,2.15f),
-            new WeaponSpec("M4A1-S","m4a1-printstream",WeaponClass.Rifle,20,80,3,69,32,90,77f,62f,.041f,1.20f),
-            new WeaponSpec("AWP","awp-dragon-lore",WeaponClass.Sniper,5,20,42,105,105,140,130f,23f,.126f,4.70f),
-            new WeaponSpec("沙漠之鹰","deagle-printstream",WeaponClass.Pistol,7,35,8,65,52,110,58f,67f,.081f,3.25f),
-            new WeaponSpec("蝴蝶刀","butterfly",WeaponClass.Knife,0,0,17,0,34,34,1.52f,76f,0f,0f),
-            new WeaponSpec("蓝宝石爪刀","karambit-sapphire",WeaponClass.Knife,0,0,15,0,32,32,1.40f,76f,0f,0f),
-            new WeaponSpec("M9 刺刀","m9",WeaponClass.Knife,0,0,20,0,40,40,1.70f,76f,0f,0f),
+            new WeaponSpec("AK-47","ak47-vulcan",WeaponClass.Rifle,30,90,4,70,37,100,78f,58f,.068f,1.95f,7,.97f,.46f),
+            new WeaponSpec("M4A1-S","m4a1-printstream",WeaponClass.Rifle,20,80,3,63,31,88,77f,61f,.042f,1.15f,6,1f,.31f),
+            new WeaponSpec("AWP","awp-dragon-lore",WeaponClass.Sniper,5,20,38,99,105,140,130f,24f,.114f,4.1f,11,.84f,.72f),
+            new WeaponSpec("沙漠之鹰","deagle-printstream",WeaponClass.Pistol,7,35,8,56,51,110,58f,65f,.080f,2.65f,4,1.05f,.58f),
+            new WeaponSpec("蝴蝶刀","butterfly",WeaponClass.Knife,0,0,15,0,34,34,1.52f,76f,0f,0f,1,1.09f,0f,4,23f),
+            new WeaponSpec("蓝宝石爪刀","karambit-sapphire",WeaponClass.Knife,0,0,12,0,29,29,1.40f,76f,0f,0f,1,1.12f,0f,3,32f),
+            new WeaponSpec("M9 刺刀","m9",WeaponClass.Knife,0,0,19,0,43,43,1.70f,76f,0f,0f,1,1.06f,0f,5,10f),
         };
 
         public const byte FirstKnife=4;

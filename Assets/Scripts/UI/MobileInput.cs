@@ -180,7 +180,7 @@ namespace SaltLine
                     {
                         if(fireFinger<0){fireFinger=id;trigger=true;}
                     }
-                    else if(InCircle(p,controls.Aim))
+                    else if(!Weapons.Get(selectedWeapon).Melee && InCircle(p,controls.Aim))
                     {
                         if(aimFinger<0)
                         {
@@ -201,7 +201,7 @@ namespace SaltLine
                             if(crouchMode==0)crouchToggle=!crouchToggle;
                         }
                     }
-                    else if(InCircle(p,controls.Reload))reload=true;
+                    else if(!Weapons.Get(selectedWeapon).Melee && InCircle(p,controls.Reload))reload=true;
                     else if(controls.Primary.Contains(p))EquipSlot(0);
                     else if(controls.Sidearm.Contains(p))EquipSlot(1);
                     else if(controls.Knife.Contains(p))EquipSlot(2);
@@ -259,7 +259,7 @@ namespace SaltLine
             if(jump)flags|=Rulebook.Jump;
             if(crouch)flags|=Rulebook.Crouch;
             if(sprint)flags|=Rulebook.Sprint;
-            if(Aiming && selectedWeapon!=Weapons.FirstKnife)flags|=Rulebook.Aim;
+            if(Aiming && !Weapons.Get(selectedWeapon).Melee)flags|=Rulebook.Aim;
             if(fire)flags|=Rulebook.Fire;
             if(trigger)flags|=Rulebook.Trigger;
             if(reload)flags|=Rulebook.Reload;
@@ -310,11 +310,12 @@ namespace SaltLine
             Color previous=GUI.color;
             if(!NetworkFpsActor.LocalDriving)
             {
-                DrawKey(controls.Fire,0,fire,alpha,true);
-                DrawKey(controls.Aim,1,Aiming,alpha);
+                bool blade=Weapons.Get(selectedWeapon).Melee;
+                DrawKey(controls.Fire,blade?8:0,fire,alpha,true);
+                if(!blade)DrawKey(controls.Aim,1,Aiming,alpha);
                 DrawKey(controls.Jump,2,jump,alpha);
                 DrawKey(controls.Crouch,3,crouch,alpha);
-                DrawKey(controls.Reload,4,reload,alpha);
+                if(!blade)DrawKey(controls.Reload,4,reload,alpha);
                 DrawKey(controls.Sprint,5,sprint,alpha);
 
                 DrawWeapon(controls.Primary,6,selectedWeapon<3,alpha);

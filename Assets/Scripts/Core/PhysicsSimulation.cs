@@ -98,13 +98,12 @@ namespace SaltLine
             body.crouch=wantsCrouch||(body.crouch&&!CanStand(arena,body.pos));
             float height=body.crouch?CrouchedHeight:StandingHeight;
 
-            WeaponClass held=Weapons.Get(body.weapon).Kind;
-            bool aiming=held!=WeaponClass.Knife && (input.flags&Rulebook.Aim)!=0;
+            var held=Weapons.Get(body.weapon);
+            bool aiming=!held.Melee && (input.flags&Rulebook.Aim)!=0;
             bool sprint=(input.flags&Rulebook.Sprint)!=0 && input.forward>.25f && !aiming &&
                 (input.flags&Rulebook.Fire)==0 && !body.crouch;
-            float mobility=held==WeaponClass.Sniper?.88f:held==WeaponClass.Knife?1.05f:
-                held==WeaponClass.Pistol?1.02f:1f;
-            float speed=(body.crouch?2.25f:aiming?2.60f:sprint?6.10f:4.25f)*mobility;
+            float speed=(body.crouch?2.05f:aiming?2.35f:sprint?6.35f:4.45f)*held.Mobility;
+            if(input.forward<0f)speed*=Mathf.Lerp(1f,.83f,-input.forward);
             float length=Mathf.Max(1f,Mathf.Sqrt(input.strafe*input.strafe+input.forward*input.forward));
             float sn=Mathf.Sin(input.yaw),cs=Mathf.Cos(input.yaw);
             float dx=(cs*input.strafe+sn*input.forward)*speed*dt/length;

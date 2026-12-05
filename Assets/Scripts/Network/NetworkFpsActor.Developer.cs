@@ -56,7 +56,11 @@ namespace SaltLine
         {
             heldWeapon=-1;
             for(int i=0;i<viewWeapons.Length;i++)
-                if(viewWeapons[i]!=null){Destroy(viewWeapons[i].Model);viewWeapons[i]=null;}
+                if(viewWeapons[i]!=null)
+                {
+                    Destroy(viewWeapons[i].Model);
+                    viewWeapons[i]=null;
+                }
             shownWeapon=-1;
         }
         void TeamChanged(byte before,byte after)=>RefreshCharacter();
@@ -69,7 +73,9 @@ namespace SaltLine
             Destroy(bodyPivot.gameObject);
             rightHand=leftHand=upperBody=worldItem=null;
             heldWeapon=-1;activeClip=null;collapseStarted=-1f;
+            characterAnimation=null;
             CreateCharacter();
+            if(IsLocalPlayer)RefreshWeaponModels();
             ConfigureBodyShadows(visual,IsLocalPlayer);
         }
         public void RequestDeveloperAccess()=>DeveloperDiagnostics.AccessFailed("旧授权文件已停用");
