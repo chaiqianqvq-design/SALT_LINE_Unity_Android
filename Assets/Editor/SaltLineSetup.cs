@@ -148,7 +148,7 @@ public static class SaltLineSetup
         ConfigureAmbientOcclusion(ultraRenderer,true,"Medium","Medium","Depth",1.62f,.077f);
         ConfigureEnhancedPipeline(4,medium,ultraRenderer,2048,46f,2);
         ConfigureEnhancedPipeline(5,medium,ultraRenderer,2048,50f,2);
-        ConfigureEnhancedPipeline(6,medium,ultraRenderer,2048,54f,2);
+        ConfigureEnhancedPipeline(6,medium,ultraRenderer,4096,62f,4);
     }
 
     static void ConfigureEnhancedPipeline(int index,UniversalRenderPipelineAsset medium,
@@ -284,7 +284,7 @@ public static class SaltLineSetup
                 mat.SetTexture(slots[i],texture);
                 if(texture!=null)mat.EnableKeyword(keys[i]);
             }
-            mat.SetFloat("_BumpScale",1.05f);
+            mat.SetFloat("_BumpScale",style=="fabric"?.62f:style=="sand"?.80f:1f);
             mat.SetFloat("_OcclusionStrength",1f);
             mat.SetFloat("_Parallax",style=="brick"?.014f:style=="sand"?.006f:.009f);
             mat.SetFloat("_Metallic",style=="steel"?.95f:0f);
@@ -294,7 +294,8 @@ public static class SaltLineSetup
                 "concrete"=>.24f,"brick"=>.18f,"limestone"=>.27f,"plaster"=>.22f,
                 "rust"=>.2f,"fabric"=>.12f,"sand"=>.15f,_=>.35f
             };
-            mat.SetFloat("_Smoothness",smoothness);
+            // Packed maps carry per-texel smoothness in alpha; avoid multiplying roughness in twice.
+            mat.SetFloat("_Smoothness",mat.GetTexture("_MetallicGlossMap")!=null?.94f:smoothness);
             mat.enableInstancing=true;
             EditorUtility.SetDirty(mat);
         }
@@ -357,7 +358,17 @@ public static class SaltLineSetup
         water.SetTexture("_BaseMap",mask);
         water.SetColor("_BaseColor",Color.white);
         water.SetFloat("_Metallic",0f);
-        water.SetFloat("_Smoothness",.91f);
+        water.SetFloat("_Smoothness",.93f);
+        const string puddleNormalPath="Assets/Resources/Textures/puddle-normal.png";
+        if(AssetImporter.GetAtPath(puddleNormalPath) is TextureImporter puddleImporter &&
+            puddleImporter.textureType!=TextureImporterType.NormalMap)
+        {
+            puddleImporter.textureType=TextureImporterType.NormalMap;
+            puddleImporter.SaveAndReimport();
+        }
+        water.SetTexture("_BumpMap",AssetDatabase.LoadAssetAtPath<Texture2D>(puddleNormalPath));
+        water.SetFloat("_BumpScale",.6f);
+        water.EnableKeyword("_NORMALMAP");
         water.SetFloat("_Surface",1f);
         water.SetFloat("_Blend",0f);
         water.SetFloat("_SrcBlend",(float)BlendMode.SrcAlpha);
@@ -474,9 +485,9 @@ public static class SaltLineSetup
         bloom.threshold.Override(high?1.28f:1.55f);
         bloom.scatter.Override(.52f);
         if(!profile.TryGet<ColorAdjustments>(out var cc))cc=profile.Add<ColorAdjustments>(true);
-        cc.postExposure.Override(high?.26f:.16f);
-        cc.contrast.Override(high?7f:4f);
-        cc.saturation.Override(high?12f:6f);
+        cc.postExposure.Override(high?.10f:.08f);
+        cc.contrast.Override(high?3f:1f);
+        cc.saturation.Override(high?1f:0f);
         if(!profile.TryGet<DepthOfField>(out var dof))dof=profile.Add<DepthOfField>(true);
         dof.mode.Override(DepthOfFieldMode.Gaussian);
         dof.gaussianStart.Override(12f);

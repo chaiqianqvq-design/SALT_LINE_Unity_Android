@@ -14,6 +14,22 @@ namespace SaltLine
         public ArenaSpec Arena { get; private set; }
         public int Index { get; private set; } = -1;
         GameObject world;
+        Material arenaSky,originalSky;
+        void UpdateSky(Light sun)
+        {
+            if(arenaSky==null)
+            {
+                var shader=Resources.Load<Shader>("Shaders/ArenaSky");
+                if(shader==null)return;
+                originalSky=RenderSettings.skybox;
+                arenaSky=new Material(shader){name="Arena daylight"};
+                arenaSky.SetTexture("_Clouds",Resources.Load<Texture2D>("Textures/arena-clouds"));
+            }
+            arenaSky.SetVector("_SolarDirection",-sun.transform.forward);
+            arenaSky.SetFloat("_Cover",Index==2?.66f:Index==1?.43f:.53f);
+            arenaSky.SetColor("_Horizon",Index==2?new Color(.85f,.76f,.62f):new Color(.69f,.76f,.82f));
+            RenderSettings.skybox=arenaSky;
+        }
         readonly Light[] practicals=new Light[8];
         readonly List<Mesh> mapMeshes=new List<Mesh>();
         ReflectionProbe localReflection;
@@ -140,6 +156,11 @@ namespace SaltLine
         }
         void OnDestroy()
         {
+            if(arenaSky!=null)
+            {
+                if(RenderSettings.skybox==arenaSky)RenderSettings.skybox=originalSky;
+                Destroy(arenaSky);
+            }
             if(Instance==this)Instance=null;
             ReleaseMapMeshes();
         }
@@ -299,6 +320,7 @@ namespace SaltLine
             {
                 sun.transform.rotation=Index==2?Quaternion.Euler(39f,31f,0):Index==1
                     ?Quaternion.Euler(21f,-69f,0):Quaternion.Euler(52f,-34f,0);
+                UpdateSky(sun);
                 sun.intensity=high?2.65f:1.95f;
                 sun.shadowStrength=high?.87f:.80f;
                 sun.color=Index==2?new Color(1f,.87f,.70f):high

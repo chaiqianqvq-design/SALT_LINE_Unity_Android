@@ -117,7 +117,7 @@ namespace SaltLine
 
         void DrawHeader(float width, bool settings = false)
         {
-            Fill(new Rect(0, 0, width, 78), Panel);
+            Fill(new Rect(0, 0, width, 78), new Color(.035f,.047f,.064f,.88f));
             Fill(new Rect(0, 77, width, 1), Edge);
             Fill(new Rect(25, 26, 3, 26), Accent);
             GUI.Label(new Rect(38, 20, 152, 44), "盐线", sectionStyle);
@@ -128,10 +128,10 @@ namespace SaltLine
                 return;
             }
 
-            DrawNav(new Rect(164, 12, 104, 56), "开始", !settings && !showOnline && !choosingLoadout, () =>
+            DrawNav(new Rect(164, 12, 104, 56), "主页", !settings && !showOnline && !choosingLoadout, () =>
             {
                 if (settings) CloseSettings();
-                showOnline = creatingRoom = codeEntry = choosingLoadout = false;
+                showOnline = creatingRoom = codeEntry = choosingLoadout = selectingTrainingMap = false;
             });
             DrawNav(new Rect(276, 12, 128, 56), "联机大厅", !settings && showOnline && !choosingLoadout, () =>
             {
@@ -160,11 +160,55 @@ namespace SaltLine
             if (selected) Fill(new Rect(rect.x + 10, rect.yMax - 1, rect.width - 20, 2), Accent);
         }
 
+        bool selectingTrainingMap;
+        GameObject lobbyOperator,lobbyGun;
+        Transform lobbyHand;
+        int displayedPrimary=-1;
+
+        void UpdateLobbyOperator(bool visible)
+        {
+            if(menuCamera==null)return;
+            if(!visible)
+            {
+                if(lobbyOperator!=null && lobbyOperator.activeSelf)lobbyOperator.SetActive(false);
+                return;
+            }
+            if(lobbyOperator==null)
+            {
+                var prefab=Resources.Load<GameObject>("Models/Loadout/ct-sas");
+                if(prefab==null)return;
+                lobbyOperator=Instantiate(prefab,menuCamera.transform,false);
+                lobbyOperator.transform.localPosition=new Vector3(.08f,-.98f,2.9f);
+                lobbyOperator.transform.localRotation=Quaternion.Euler(0,161,0);
+                lobbyOperator.SetActive(true);
+                foreach(var node in lobbyOperator.GetComponentsInChildren<Transform>(true))
+                    if(node.name=="hand_R"){lobbyHand=node;break;}
+                var anim=lobbyOperator.GetComponentInChildren<Animation>();
+                if(anim!=null && anim.GetClip("rifle_idle")!=null)
+                {
+                    anim["rifle_idle"].wrapMode=WrapMode.Loop;
+                    anim.Play("rifle_idle");anim.Sample();
+                }
+            }
+            if(!lobbyOperator.activeSelf)lobbyOperator.SetActive(true);
+            byte selected=GameSettings.PrimaryWeapon;
+            if(lobbyHand==null || displayedPrimary==selected)return;
+            displayedPrimary=selected;
+            if(lobbyGun!=null)Destroy(lobbyGun);
+            var gun=Resources.Load<GameObject>("Models/Loadout/"+Weapons.Get(selected).Model);
+            if(gun==null)return;
+            lobbyGun=Instantiate(gun,lobbyHand,false);
+            lobbyGun.SetActive(true);
+            lobbyGun.transform.rotation=lobbyOperator.transform.rotation*Quaternion.Euler(0,180,0);
+            foreach(var node in lobbyGun.GetComponentsInChildren<Transform>(true))
+                if(node.name=="ag1_hand_r"){lobbyGun.transform.position+=lobbyHand.position-node.position;break;}
+        }
+
         void DrawLobby(float w, float h)
         {
             if (showOnline)
             {
-                FrontendBackdrop(w, h);
+                if(!choosingLoadout)FrontendBackdrop(w, h);
                 DrawHeader(w);
                 if(choosingLoadout)DrawLoadout(w,h);
                 else if (creatingRoom || codeEntry) DrawRoomDialog(w, h);
@@ -176,36 +220,64 @@ namespace SaltLine
             if (Event.current.type == EventType.Repaint) GUI.DrawTexture(scrim, imageShade);
             DrawHeader(w);
             if(choosingLoadout){DrawLoadout(w,h);return;}
-            float panelW = Mathf.Min(w - 48, 484);
-            var panel = new Rect(24, h - 276, panelW, 250);
-            PanelFrame(panel, Panel, Edge);
-            Fill(new Rect(panel.x, panel.y, 3, panel.height), Accent);
-            GUI.Label(new Rect(47, panel.y + 18, panelW - 46, 44), "单人训练", sectionStyle);
-            GUI.Label(new Rect(47, panel.y + 60, panelW - 46, 25), "作战区域", captionStyle);
-            float buttonWidth = (panelW - 54 - (Arenas.Count - 1) * 6) / Arenas.Count;
-            for (int i = 0; i < Arenas.Count; i++)
-                if (GUI.Button(new Rect(47 + i * (buttonWidth + 6), panel.y + 90, buttonWidth, 48),
-                    Arenas.Name(i), i == mapIndex ? selectedStyle : quietStyle) && i != mapIndex)
-                    SelectTrainingMap(i);
-            if (GUI.Button(new Rect(47, panel.y + 160, panelW - 46, 56), "开始训练", primaryStyle)) StartTraining();
+            if(selectingTrainingMap)
+            {
+                DrawTrainingMaps(w,h);
+                return;
+            }
+            float width=Mathf.Clamp(w*.23f,184,302);
+            var kit=new Rect(24,113,width,114);
+            Fill(kit,new Color(.035f,.052f,.07f,.78f));
+            GUI.Label(new Rect(40,125,width-32,26),"出战配装",captionStyle);
+            DrawFeedWeapon(new Rect(40,162,60,23),GameSettings.PrimaryWeapon);
+            GUI.Label(new Rect(108,158,width-90,39),Weapons.Get(GameSettings.PrimaryWeapon).Name,quietStyle);
+            if(GUI.Button(kit,GUIContent.none,GUIStyle.none))choosingLoadout=true;
+
+            var sector=new Rect(24,h-154,width,130);
+            Preview(sector,mapIndex);
+            GUI.DrawTexture(sector,imageShade);
+            GUI.Label(new Rect(38,sector.y+59,width-22,36),Arenas.Name(mapIndex),mapNameStyle);
+            GUI.Label(new Rect(39,sector.y+95,width-22,26),"更换作战区域  ›",captionStyle);
+            if(GUI.Button(sector,GUIContent.none,GUIStyle.none))selectingTrainingMap=true;
+            var deploy=new Rect(w-width-24,h-154,width,60);
+            if(GUI.Button(deploy,"进入联机大厅",primaryStyle)){showOnline=true;StartCoroutine(GetRooms());}
+            if(GUI.Button(new Rect(deploy.x,deploy.yMax+10,width,60),"单人训练",quietStyle))StartTraining();
+        }
+
+        void DrawTrainingMaps(float w,float h)
+        {
+            Fill(new Rect(0,78,w,h-78),new Color(.035f,.047f,.062f,.83f));
+            GUI.Label(new Rect(24,105,w-180,44),"选择作战区域",sectionStyle);
+            if(GUI.Button(new Rect(w-126,101,102,44),"返回",quietStyle))selectingTrainingMap=false;
+            float width=(w-48-(Arenas.Count-1)*10f)/Arenas.Count;
+            for(int i=0;i<Arenas.Count;i++)
+            {
+                var card=new Rect(24+i*(width+10),168,width,h-218);
+                Preview(card,i);GUI.DrawTexture(card,imageShade);
+                GUI.Label(new Rect(card.x+12,card.yMax-58,width-20,40),Arenas.Name(i),mapNameStyle);
+                Fill(new Rect(card.x,card.yMax-4,width,4),i==mapIndex?Accent:Edge);
+                if(GUI.Button(card,GUIContent.none,GUIStyle.none))
+                {
+                    selectingTrainingMap=false;
+                    if(i!=mapIndex)SelectTrainingMap(i);
+                }
+            }
         }
 
         void DrawLoadout(float w,float h)
         {
-            float width=Mathf.Min(w-48f,600f);
-            var panel=new Rect((w-width)*.5f,(h-234f)*.5f,width,234f);
-            PanelFrame(panel,Panel,Edge);
-            GUI.Label(new Rect(panel.x+22,panel.y+16,width-44,38),"选择主武器",sectionStyle);
-            float itemWidth=(width-56f)/3f;
+            float width=Mathf.Min(320,w*.35f);
+            var panel=new Rect(24,112,width,345);
+            Fill(panel,new Color(.035f,.047f,.062f,.88f));
+            GUI.Label(new Rect(40,127,width-32,44),"出战配装",sectionStyle);
             for(byte id=0;id<Weapons.FirstPistol;id++)
             {
-                var button=new Rect(panel.x+22+id*(itemWidth+6),panel.y+75,itemWidth,50);
-                if(GUI.Button(button,Weapons.Get(id).Name,id==GameSettings.PrimaryWeapon?selectedStyle:quietStyle))
-                    GameSettings.PrimaryWeapon=id;
+                var row=new Rect(38,186+id*62,width-28,54);
+                bool equipped=id==GameSettings.PrimaryWeapon;
+                if(GUI.Button(row,Weapons.Get(id).Name,equipped?selectedStyle:quietStyle))GameSettings.PrimaryWeapon=id;
+                if(equipped)Fill(new Rect(row.x,row.y,3,row.height),Accent);
             }
-            GUI.Label(new Rect(panel.x+22,panel.y+139,width-44,27),"副武器  沙漠之鹰    近战  蝴蝶刀",captionStyle);
-            if(GUI.Button(new Rect(panel.xMax-124,panel.yMax-53,102,40),"完成",primaryStyle))
-                choosingLoadout=false;
+            if(GUI.Button(new Rect(38,panel.yMax-62,width-28,48),"完成",primaryStyle))choosingLoadout=false;
         }
 
         void DrawRoomBrowser(float w, float h)

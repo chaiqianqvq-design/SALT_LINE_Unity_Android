@@ -20,6 +20,50 @@ namespace SaltLine
             public float until,shotAt,lightUntil,segment;
         }
 
+        private ParticleSystem stepDust;
+
+        ParticleSystem CreateStepDust()
+        {
+            var emitter=new GameObject("Sand Footstep Dust");
+            emitter.transform.SetParent(transform,false);
+            var particles=emitter.AddComponent<ParticleSystem>();
+            particles.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main=particles.main;
+            main.loop=true;
+            main.playOnAwake=false;
+            main.maxParticles=72;
+            main.simulationSpace=ParticleSystemSimulationSpace.World;
+            main.gravityModifier=.04f;
+            var emission=particles.emission;
+            emission.enabled=false;
+            var shape=particles.shape;
+            shape.enabled=false;
+            if(impactMaterial==null)impactMaterial=MaterialInstance("ImpactSparks",Color.white);
+            particles.GetComponent<ParticleSystemRenderer>().sharedMaterial=impactMaterial;
+            particles.Play();
+            return particles;
+        }
+
+        public static void SandStep(Vector3 feet,Vector3 travel,bool crouched)
+        {
+            if(!Application.isPlaying)return;
+            if(pool==null)pool=new GameObject("Shot Presentation").AddComponent<ShotVfx>();
+            if(pool.stepDust==null)pool.stepDust=pool.CreateStepDust();
+            int count=crouched?1:3;
+            for(int i=0;i<count;i++)
+            {
+                Vector3 scatter=Random.insideUnitSphere*.1f;
+                scatter.y=.045f;
+                pool.stepDust.Emit(new ParticleSystem.EmitParams{
+                    position=feet+scatter-travel*.12f,
+                    velocity=-travel*Random.Range(.12f,.4f)+Vector3.up*Random.Range(.08f,.24f),
+                    startSize=Random.Range(.06f,.13f),startLifetime=Random.Range(.28f,.55f),
+                    startColor=new Color(.71f,.59f,.43f,crouched?.2f:.4f),
+                    rotation=Random.Range(0,360),applyShapeToPosition=false
+                },1);
+            }
+        }
+
         public static void Spawn(Vector3 muzzle,Vector3 impact,bool hitSurface,WeaponClass kind,int shot)
         {
             if(!Application.isPlaying)return;
@@ -76,7 +120,7 @@ namespace SaltLine
             if(tracerMaterial==null)
             {
                 tracerMaterial=MaterialInstance("Tracer",new Color(.9f,.66f,.39f,1f));
-                impactMaterial=MaterialInstance("ImpactSparks",Color.white);
+                if(impactMaterial==null)impactMaterial=MaterialInstance("ImpactSparks",Color.white);
             }
             var item=new GameObject("Shot Effect");
             item.transform.SetParent(transform,false);

@@ -187,6 +187,7 @@ namespace SaltLine
             if(manager!=null)manager.OnClientDisconnectCallback-=ClientDisconnected;
             hostProbe?.Dispose();
             integratedNetwork.Dispose();
+            if(lobbyOperator!=null)Destroy(lobbyOperator);
             ReleaseMapPreviews();
             if(menuSkin!=null)Destroy(menuSkin);
             if(scopeMask!=null)Destroy(scopeMask);
@@ -746,6 +747,7 @@ namespace SaltLine
             }
             if(menuCamera!=null && menuCamera.gameObject.activeSelf==listening)
                 menuCamera.gameObject.SetActive(!listening);
+            UpdateLobbyOperator(!listening && !busy && !showSettings && !reconnecting && (choosingLoadout || (!showOnline && !selectingTrainingMap)));
             if(!listening)
             {
                 MobileInput.Deactivate();
@@ -758,6 +760,7 @@ namespace SaltLine
                 if(showSettings)CloseSettings();
                 else if(listening&&!busy&&!reconnecting)TogglePause();
                 else if(creatingRoom||codeEntry||choosingLoadout)creatingRoom=codeEntry=choosingLoadout=false;
+                else if(selectingTrainingMap)selectingTrainingMap=false;
                 else if(showOnline)showOnline=false;
             }
             if(lightingTier!=GameSettings.Quality)SyncLighting();
@@ -967,6 +970,7 @@ namespace SaltLine
             }
             var state=local.State;
             Color team=local.IsCt?new Color(.46f,.77f,.86f):Accent;
+            if(!local.ScopedView)DrawTacticalMap(local,team);
             Color vital=state.hp<=25?new Color(1f,.42f,.31f):team;
             const float padding=18f, panelHeight=57f;
             var health=new Rect(padding,h-panelHeight-14f,159f,panelHeight);
@@ -1157,10 +1161,30 @@ namespace SaltLine
             combatCenter=new GUIStyle(sectionStyle){fontSize=24,alignment=TextAnchor.MiddleCenter,wordWrap=false};
         }
 
+        void DrawTacticalMap(NetworkFpsActor local,Color friendly)
+        {
+            var arena=WorldFactory.Instance?.Arena;
+            if(arena==null || Event.current.type!=EventType.Repaint)return;
+            var frame=new Rect(18,18,116,116);
+            Fill(frame,new Color(.025f,.045f,.055f,.7f));
+            float unit=104f/Mathf.Max(arena.width,arena.depth);
+            Vector2 center=frame.center;
+            foreach(var wall in arena.solids)
+                Fill(new Rect(center.x+(wall.x-wall.w*.5f)*unit,center.y-(wall.z+wall.d*.5f)*unit,
+                    Mathf.Max(1,wall.w*unit),Mathf.Max(1,wall.d*unit)),new Color(.56f,.62f,.64f,.65f));
+            foreach(var actor in NetworkFpsActor.All)
+            {
+                if(!actor.IsSpawned || actor.State.hp==0)continue;
+                if(actor!=local && (NetworkRound.Instance==null || NetworkRound.Instance.FreeForAll || actor.Team.Value!=local.Team.Value))continue;
+                var p=actor.State.pos;
+                Fill(new Rect(center.x+p.x*unit-2,center.y-p.z*unit-2,5,5),actor==local?Color.white:friendly);
+            }
+        }
+
         void DrawCombatPanel(Rect area,Color accent)
         {
-            Fill(area,new Color(Panel.r,Panel.g,Panel.b,.86f));
-            Fill(new Rect(area.x,area.y,3,area.height),accent);
+            Fill(area,new Color(.025f,.04f,.052f,.62f));
+            Fill(new Rect(area.x,area.yMax-2,area.width,2),accent);
         }
 
         static void Fill(Rect rect,Color color)

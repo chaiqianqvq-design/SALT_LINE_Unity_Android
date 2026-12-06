@@ -450,6 +450,8 @@ namespace SaltLine
             {
                 stepDistance-=stride;
                 CombatAudio.Play(CombatAudio.Cue.Step,position,local,WorldFactory.Instance.Index);
+                if(GameSettings.Quality>=3 && WorldFactory.Instance.Index==2 && Mathf.Abs(position.y)<.12f)
+                    ShotVfx.SandStep(position,movement.normalized,state.crouch);
             }
         }
 

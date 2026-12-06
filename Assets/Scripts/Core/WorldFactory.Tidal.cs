@@ -168,6 +168,7 @@ namespace SaltLine
             mesh.SetUVs(0,uv);
             mesh.SetTriangles(indices,0);
             mesh.RecalculateBounds();
+            mesh.RecalculateTangents();
             AddHallRenderer(mesh,"WetFloor",false);
         }
 

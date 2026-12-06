@@ -41,16 +41,19 @@ Shader "SaltLine/AtmosphericScattering"
                 float jitter=frac(sin(dot(i.positionCS.xy,float2(12.9898,78.233)))*43758.5453);
                 Light sun=GetMainLight();
                 float phase=.65+pow(saturate(dot(direction,sun.direction)),8)*1.6;
-                float visibility=0;
+                float transmission=1;
+                float3 scattered=0;
                 [loop] for(int n=0;n<_Steps;n++)
                 {
                     float3 point=_WorldSpaceCameraPos+direction*((n+jitter)*stepLength);
                     float4 shadow=TransformWorldToShadowCoord(point);
-                    visibility+=MainLightRealtimeShadow(shadow);
+                    float visibility=MainLightRealtimeShadow(shadow);
+                    float heightDensity=.28+.72*exp2(-max(point.y,0)*.34);
+                    float absorbed=1-exp(-_Density*heightDensity*stepLength);
+                    scattered+=transmission*absorbed*(float3(.11,.14,.17)+sun.color*(phase*visibility));
+                    transmission*=1-absorbed;
                 }
-                float alpha=1-exp(-distanceToScene*_Density);
-                float3 scattering=sun.color*phase*visibility/max(_Steps,1);
-                return half4(min(scattering,2.0)*alpha,alpha);
+                return half4(scattered,1-transmission);
             }
             ENDHLSL
         }
